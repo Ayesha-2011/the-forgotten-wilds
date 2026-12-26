@@ -269,12 +269,14 @@ export class Game {
         this.world!.onUpdate = (dt) => {
           t += dt / beat.seconds;
           frameShot(this.world!, beat.shot, Math.min(1, t));
-          if (t > 0.9 && !leaving && i < OPENING.length - 1) { leaving = true; void s.engine.fade(0, beat.seconds * 0.09); }
+          if (t > 0.9 && !leaving && !skipped && i < OPENING.length - 1) { leaving = true; void s.engine.fade(0, beat.seconds * 0.09); }
           if (t >= 1) next();
         };
       });
       if (!skipped) void s.engine.fade(1, 0.5);
     }
+    // From here on, Enter belongs to the conversation again.
+    removeEventListener('keydown', key);
     caption.replaceChildren();
     void s.engine.fade(1, 0.4);
     s.saves.data.introSeen = true;

@@ -34,9 +34,9 @@
 .creator-form { display: grid; gap: 14px; margin-top: 16px; }
 .creator legend { margin-bottom: 6px; font: 500 15px/1 var(--ui); color: var(--ink-soft); }
 .swatch-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 20px; }
-.swatches { display: flex; flex-wrap: wrap; gap: 7px; }
+.swatches { display: flex; flex-wrap: wrap; gap: 5px; }
 .swatches label { cursor: pointer; border-radius: 50%; }
-.swatches i { display: block; width: 28px; height: 28px; border-radius: 50%; box-shadow: 0 0 0 1px rgb(40 34 14 / 0.4) inset; }
+.swatches i { display: block; width: 26px; height: 26px; border-radius: 50%; box-shadow: 0 0 0 1px rgb(40 34 14 / 0.4) inset; }
 .swatches input:checked + i { outline: 2px solid #2f4432; outline-offset: 2px; }
 .creator footer { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 22px; }
 .creator .creator-busy { min-height: 22px; margin-top: 6px; font: 400 15px/1.4 var(--ui); }
