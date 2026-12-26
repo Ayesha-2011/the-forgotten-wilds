@@ -9,7 +9,8 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "server": "tsx server/index.ts"
   },
   "dependencies": {
     "@fontsource/alegreya": "^6.0.0",
@@ -22,11 +23,13 @@
     "three": "^0.187.0"
   },
   "devDependencies": {
-    "@tensorflow/tfjs": "^4.22.0",
+    "@anthropic-ai/sdk": "^1.25.0",
     "@types/node": "^26.6.12",
     "@types/three": "^0.187.0",
+    "tsx": "^4.23.16",
     "typescript": "5.9",
     "vite": "^8.4.6",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "zod": "^4.6.7"
   }
 }
