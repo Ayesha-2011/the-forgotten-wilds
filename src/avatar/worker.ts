@@ -1,4 +1,4 @@
-import type { AvatarConfig } from '../systems/save';
+import type { AvatarConfig } from '../config/player';
 import { buildBody, skinTone, type Layer } from './body';
 import { weigh } from './rig';
 

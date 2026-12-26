@@ -1,5 +1,5 @@
-import { h } from '../core/dom';
-import { clamp } from '../core/noise';
+import { h } from './dom';
+import { clamp } from './noise';
 
 export type Action = 'interact' | 'survey' | 'notebook' | 'samples' | 'pause' | 'lab';
 

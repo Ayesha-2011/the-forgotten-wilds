@@ -1,7 +1,7 @@
 import { N8AOPostPass } from 'n8ao';
 import { BloomEffect, EffectComposer, EffectPass, RenderPass, SMAAEffect, SMAAPreset, ToneMappingEffect, ToneMappingMode, type Pass } from 'postprocessing';
 import * as THREE from 'three';
-import type { Quality } from '../systems/save';
+import type { Quality } from '../config/player';
 import { GpuClock } from './gpu-clock';
 import { GradeEffect, NEUTRAL, ShaftsEffect, type Grade } from './effects';
 import { detectQuality, QUALITY, type QualityLevel } from './quality';

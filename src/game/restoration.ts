@@ -5,7 +5,7 @@ import { G } from '../render/shared';
 import type { InvestigationRecord } from '../systems/save';
 import { indicatorValue, SIM_MONTHS, visualHealth, type SimPoint, type SimResult } from '../systems/simulation';
 import type { World } from '../world/world';
-import type { Services } from './services';
+import type { Services } from '../app/services';
 
 const SECONDS = 15;
 

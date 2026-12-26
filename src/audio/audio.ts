@@ -1,6 +1,6 @@
 import { clamp } from '../core/noise';
 import { Rng } from '../core/rng';
-import type { Settings } from '../systems/save';
+import type { Settings } from '../config/player';
 
 /** Every sound is synthesised here. There are no audio files in the project. */
 export type Ambience = 'woodland' | 'meadow' | 'valley' | 'wetland' | 'lab' | 'map';

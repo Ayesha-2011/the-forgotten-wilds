@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { Avatar } from '../avatar/avatar';
 import type { Engine } from '../render/engine';
 import { G } from '../render/shared';
-import type { AvatarConfig } from '../systems/save';
+import type { AvatarConfig } from '../config/player';
 
 export const MIRA: AvatarConfig = { build: 'slim', skin: 4, hair: 'bun', hairColor: 5, outfit: 'vest', outfitColor: 2, hat: 'none', pack: 'satchel', accentColor: 3 };
 

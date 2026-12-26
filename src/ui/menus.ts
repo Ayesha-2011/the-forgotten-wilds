@@ -2,8 +2,8 @@ import { CHOICES, SWATCHES } from '../avatar/palette';
 import { BRAND } from '../config/branding';
 import { bus } from '../core/events';
 import { h } from '../core/dom';
-import type { Services } from '../game/services';
-import { DEFAULT_AVATAR, DIFFICULTY, type AvatarConfig, type Difficulty, type Quality, type Settings } from '../systems/save';
+import type { Services } from '../app/services';
+import { DEFAULT_AVATAR, DIFFICULTY, type AvatarConfig, type Difficulty, type Quality, type Settings } from '../config/player';
 import { icon } from './icons';
 
 export interface MenuActions {

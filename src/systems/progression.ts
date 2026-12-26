@@ -2,7 +2,8 @@ import { bus } from '../core/events';
 import { ACHIEVEMENTS } from '../data/achievements';
 import { getInvestigation, INVESTIGATIONS } from '../data/investigations';
 import type { InvestigationDef, LocationId } from '../data/types';
-import type { ActiveInvestigation, Difficulty, InvestigationRecord, SaveSystem } from './save';
+import type { Difficulty } from '../config/player';
+import type { ActiveInvestigation, InvestigationRecord, SaveSystem } from './save';
 import { CITATIONS, scoreInvestigation, supports, type Decision } from './scoring';
 import { simulate, type SimResult } from './simulation';
 

@@ -4,9 +4,10 @@ import { ACHIEVEMENTS } from '../data/achievements';
 import { getInvestigation, INVESTIGATIONS } from '../data/investigations';
 import type { InvestigationDef } from '../data/types';
 import { WORLDS } from '../data/worlds';
-import type { Services } from '../game/services';
+import type { Services } from '../app/services';
 import { buildReport } from '../systems/field-report';
-import { DIFFICULTY, type InvestigationRecord } from '../systems/save';
+import { DIFFICULTY } from '../config/player';
+import type { InvestigationRecord } from '../systems/save';
 import { indicatorValue, SIM_MONTHS, simulate, type SimPoint } from '../systems/simulation';
 import { icon } from './icons';
 

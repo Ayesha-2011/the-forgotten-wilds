@@ -1,4 +1,4 @@
-import type { AvatarConfig } from '../systems/save';
+import type { AvatarConfig } from '../config/player';
 
 export const SKIN = ['#f3d3bd', '#e3b28f', '#cf9670', '#b0764f', '#8b5736', '#5f3a25'];
 export const HAIR = ['#1b1512', '#3d2618', '#6d4427', '#a9743c', '#8f3a22', '#a8a39b'];

@@ -1,7 +1,7 @@
 import { bus } from '../core/events';
 import { h } from '../core/dom';
 import type { EvidenceDef, InvestigationDef } from '../data/types';
-import type { Services } from '../game/services';
+import type { Services } from '../app/services';
 import type { ActiveInvestigation } from '../systems/save';
 import { labSamples, type Decision } from '../systems/scoring';
 import { formatReading } from '../analysis/evidence-engine';

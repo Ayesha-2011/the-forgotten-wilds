@@ -1,3 +1,4 @@
+import { mix, type Rgb } from '../core/color';
 import { clamp, lerp, Noise, smoothstep } from '../core/noise';
 import { Rng } from '../core/rng';
 import type { LeafClass, LeafSpec, LeafSpecies } from '../data/types';
@@ -20,7 +21,6 @@ export interface LeafRenderOptions {
   light?: [number, number, number];
 }
 
-type RGB = [number, number, number];
 
 interface Shape {
   length: number;
@@ -28,9 +28,9 @@ interface Shape {
   veins: number;
   veinSlope: number;
   parallel: boolean;
-  base: RGB;
-  deep: RGB;
-  rib: RGB;
+  base: Rgb;
+  deep: Rgb;
+  rib: Rgb;
   bend: number;
 }
 
@@ -65,7 +65,6 @@ const SHAPES: Record<LeafSpecies, Shape> = {
 };
 
 const noise = new Noise(20261220);
-const mix = (a: RGB, b: RGB, t: number): RGB => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
 
 export function renderLeaf(spec: LeafSpec, size: number, opts: LeafRenderOptions = {}): Uint8ClampedArray {
   const out = new Uint8ClampedArray(size * size * 4);
@@ -111,7 +110,7 @@ export function renderLeaf(spec: LeafSpec, size: number, opts: LeafRenderOptions
       const centre = bendAmount * (t - 0.5) * (t - 0.5) * 1.2 - bendAmount * 0.1;
       const d = u - centre;
       let alpha = 0;
-      let color: RGB = [0, 0, 0];
+      let color: Rgb = [0, 0, 0];
 
       if (t > -0.09 && t <= 0.0) {
         const stalk = Math.abs(d) - 0.007;
@@ -156,7 +155,7 @@ export function renderLeaf(spec: LeafSpec, size: number, opts: LeafRenderOptions
             const burn = smoothstep(reach - 0.05, reach + 0.06, as + nA * 0.2 + nB * 0.09);
             const halo = smoothstep(reach - 0.32, reach, as + nA * 0.2) * (1 - burn);
             color = mix(color, [176, 160, 74], halo * 0.72);
-            const crisp: RGB = mix([140, 92, 50], [92, 58, 36], clamp(0.5 + nB));
+            const crisp: Rgb = mix([140, 92, 50], [92, 58, 36], clamp(0.5 + nB));
             color = mix(color, crisp, burn);
             veinStrength *= 1 - burn * 0.75;
           } else if (symptom === 'interveinal-chlorosis') {
@@ -175,7 +174,7 @@ export function renderLeaf(spec: LeafSpec, size: number, opts: LeafRenderOptions
             ribColor = mix(shape.rib, [150, 72, 104], 0.5 * sev);
           } else if (symptom === 'algal-film') {
             const film = smoothstep(0.62 - sev * 0.62, 0.86 - sev * 0.36, 0.5 + nA * 0.75 + nB * 0.35);
-            const slime: RGB = mix([62, 74, 30], [98, 92, 40], clamp(0.5 + nB * 1.2));
+            const slime: Rgb = mix([62, 74, 30], [98, 92, 40], clamp(0.5 + nB * 1.2));
             color = mix(color, slime, film * 0.9);
             const fleck = smoothstep(0.35, 0.7, nC) * film;
             color = mix(color, [44, 58, 24], fleck * 0.7);
@@ -221,10 +220,10 @@ export function renderLeaf(spec: LeafSpec, size: number, opts: LeafRenderOptions
   return out;
 }
 
-export const TRAY: RGB = [226, 222, 208];
+export const TRAY: Rgb = [226, 222, 208];
 export const NET_SIZE = 64;
 
-/** Box-filter a square RGBA image down to the size LeafNet reads, as 0..1 RGB. */
+/** Box-filter a square RGBA image down to the size LeafNet reads, as 0..1 Rgb. */
 export function toNetInput(rgba: Uint8ClampedArray, size: number): Float32Array {
   const step = size / NET_SIZE;
   if (!Number.isInteger(step)) throw new Error(`Image size must be a multiple of ${NET_SIZE}`);

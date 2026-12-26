@@ -1,6 +1,6 @@
 import { h } from '../core/dom';
 import type { InvestigationDef } from '../data/types';
-import type { Action, Input } from '../game/input';
+import type { Action, Input } from '../core/input';
 import { kbd } from './art';
 import { icon, KIND_ICON, KIND_LABEL } from './icons';
 

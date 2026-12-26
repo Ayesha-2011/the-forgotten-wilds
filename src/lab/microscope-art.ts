@@ -1,10 +1,9 @@
-import { clamp, lerp, Noise, smoothstep } from '../core/noise';
+import { mix, type Rgb } from '../core/color';
+import { clamp, Noise, smoothstep } from '../core/noise';
 import { Rng } from '../core/rng';
 import type { MicroscopeView } from '../data/types';
 
-type RGB = [number, number, number];
-const mix = (a: RGB, b: RGB, t: number): RGB => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
-const css = (c: RGB, a = 1) => `rgba(${c.map((v) => Math.round(v)).join()},${a})`;
+const css = (c: Rgb, a = 1) => `rgba(${c.map((v) => Math.round(v)).join()},${a})`;
 
 /** Distance to the nearest cell wall and the id of the cell, from a jittered grid. */
 function cells(noise: Noise, x: number, y: number, warp: number): { wall: number; id: number } {
@@ -21,7 +20,7 @@ function cells(noise: Noise, x: number, y: number, warp: number): { wall: number
   return { wall: d2 - d1, id };
 }
 
-function paint(g: CanvasRenderingContext2D, size: number, f: (x: number, y: number) => RGB): void {
+function paint(g: CanvasRenderingContext2D, size: number, f: (x: number, y: number) => Rgb): void {
   const img = g.createImageData(size, size);
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
     const c = f(x / size, y / size);
@@ -31,17 +30,17 @@ function paint(g: CanvasRenderingContext2D, size: number, f: (x: number, y: numb
   g.putImageData(img, 0, 0);
 }
 
-function tissue(g: CanvasRenderingContext2D, size: number, noise: Noise, fill: RGB, wall: RGB, scale: number, warp: number): void {
+function tissue(g: CanvasRenderingContext2D, size: number, noise: Noise, fill: Rgb, wall: Rgb, scale: number, warp: number): void {
   paint(g, size, (x, y) => {
     const c = cells(noise, x * scale, y * scale, warp);
     const shade = 0.93 + 0.12 * Math.sin(c.id * 9) + 0.08 * noise.fbm(x * 18, y * 18);
     const edge = smoothstep(0.02, 0.1, c.wall);
     const rim = smoothstep(0.1, 0.3, c.wall);
-    return mix(wall, mix(mix(fill, wall, 0.3), fill, rim), edge).map((v) => v * shade) as RGB;
+    return mix(wall, mix(mix(fill, wall, 0.3), fill, rim), edge).map((v) => v * shade) as Rgb;
   });
 }
 
-function chloroplast(g: CanvasRenderingContext2D, rng: Rng, x: number, y: number, r: number, color: RGB): void {
+function chloroplast(g: CanvasRenderingContext2D, rng: Rng, x: number, y: number, r: number, color: Rgb): void {
   g.save();
   g.translate(x, y);
   g.rotate(rng.range(0, 3.14));
@@ -111,7 +110,7 @@ const PAINTERS: Record<MicroscopeView, (g: CanvasRenderingContext2D, size: numbe
       const live = mix([92, 128, 62], [172, 202, 130], smoothstep(0.02, 0.12, c.wall));
       const hurt = mix([88, 58, 30], [176, 140, 82], smoothstep(0.02, 0.16, c.wall));
       const inside = mix(hurt, live, smoothstep(0.03, 0.13, d));
-      const field: RGB = [238 + 6 * noise.fbm(x * 9, y * 9), 236, 222];
+      const field: Rgb = [238 + 6 * noise.fbm(x * 9, y * 9), 236, 222];
       return mix(field, inside, smoothstep(-0.004, 0.006, d));
     });
     g.lineCap = 'round';
@@ -170,7 +169,7 @@ const PAINTERS: Record<MicroscopeView, (g: CanvasRenderingContext2D, size: numbe
     const mid = (y: number) => 0.47 + 0.05 * Math.sin(y * 3.1 + 0.6);
     paint(g, n, (x, y) => {
       const d = Math.abs(x - mid(y)) / 0.21;
-      const field: RGB = [232, 228, 212];
+      const field: Rgb = [232, 228, 212];
       if (d > 1.02) return field;
       const c = cells(noise, x * 17, y * 5, 0.18);
       const core = smoothstep(0.36, 0.24, d);
@@ -216,7 +215,7 @@ function grid(rng: Rng, k: number, f: (x: number, y: number) => void): void {
   for (let j = 0; j < k; j++) for (let i = 0; i < k; i++) f((i + 0.5 + (j % 2) * 0.35 - 0.17 + rng.range(-0.14, 0.14)) / k, (j + 0.5 + rng.range(-0.14, 0.14)) / k);
 }
 
-function grain(g: CanvasRenderingContext2D, rng: Rng, x: number, y: number, r: number, color: RGB, flat = 0.8): void {
+function grain(g: CanvasRenderingContext2D, rng: Rng, x: number, y: number, r: number, color: Rgb, flat = 0.8): void {
   const a = rng.range(-0.3, 0.3);
   const grad = g.createLinearGradient(x, y - r, x, y + r);
   grad.addColorStop(0, css(mix(color, [255, 250, 238], 0.28)));

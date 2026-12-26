@@ -1,16 +1,15 @@
 import * as THREE from 'three';
+import { mix, type Rgb } from '../core/color';
+import { rgb } from '../render/color';
 import { lerp, smoothstep, type Noise } from '../core/noise';
 import { Rng } from '../core/rng';
 import type { Terrain } from '../render/terrain';
 
 /** Cut and eroded ground, modelled finely enough to look at up close. */
 
-type Colour = [number, number, number];
-const rgb = (hex: string): Colour => new THREE.Color(hex).toArray() as Colour;
-const blend = (a: Colour, b: Colour, t: number): Colour => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
 
 /** Builds a grid from a function of two shares. The function returns a point and its colour. */
-function sheet(nu: number, nv: number, at: (u: number, v: number) => [THREE.Vector3, Colour]): THREE.BufferGeometry {
+function sheet(nu: number, nv: number, at: (u: number, v: number) => [THREE.Vector3, Rgb]): THREE.BufferGeometry {
   const g = new THREE.PlaneGeometry(1, 1, nu, nv);
   const p = g.attributes.position;
   const color = new Float32Array(p.count * 3);
@@ -56,14 +55,14 @@ export function pitGeometry(terrain: Terrain, px: number, pz: number, turn: numb
     return new THREE.Vector3(o.x + o.nx * lean, y, o.z + o.nz * lean);
   };
   const deepest = rim + 0.12;
-  const colour = (u: number, d: number): Colour => {
+  const colour = (u: number, d: number): Rgb => {
     const o = outline(u);
     const w = d + n.n3(o.x * 2.3, 4, o.z * 2.3) * 0.045 + n.n3(o.x * 9, 9, o.z * 9) * 0.014;
-    let c = blend(TOP, BROWN, smoothstep(0.1, 0.18, w));
-    c = blend(c, DEEP, smoothstep(0.55, 0.95, w));
+    let c = mix(TOP, BROWN, smoothstep(0.1, 0.18, w));
+    c = mix(c, DEEP, smoothstep(0.55, 0.95, w));
     const grit = 0.72 + 0.5 * n.n3(o.x * 24, d * 30, o.z * 24);
     const band = Math.max(smoothstep(0.045, 0.02, Math.abs(w - 0.25)), smoothstep(0.03, 0.012, Math.abs(w - 0.4)) * 0.85, smoothstep(0.02, 0.008, Math.abs(w - 0.5)) * 0.5);
-    return blend(c, LIME, Math.min(1, band * grit));
+    return mix(c, LIME, Math.min(1, band * grit));
   };
   const walls = sheet(260, 120, (u, v) => {
     if (v < 0.72) {
@@ -75,7 +74,7 @@ export function pitGeometry(terrain: Terrain, px: number, pz: number, turn: numb
     const out = s * 1.55;
     const x = top.x + o.nx * out, z = top.z + o.nz * out;
     const y = lerp(rim, Math.max(ground(x, z), rim - 0.35), smoothstep(0, 0.75, s)) + 0.035 * Math.sin(Math.min(1, s * 1.5) * Math.PI) - 0.09 * smoothstep(0.7, 1, s) + 0.02 * n.n2(x * 7, z * 7);
-    return [new THREE.Vector3(x, y, z), blend(TOP, TURF, smoothstep(0.05, 0.4, s + n.n2(x * 6, z * 6) * 0.2))];
+    return [new THREE.Vector3(x, y, z), mix(TOP, TURF, smoothstep(0.05, 0.4, s + n.n2(x * 6, z * 6) * 0.2))];
   });
   return { walls, floor: -0.06, rim, onWall: wall };
 }
@@ -103,10 +102,10 @@ export function bankGeometry(n: Noise): Bank {
     if (v < 0.56) {
       const up = v / 0.56, q = face(x, up);
       const w = up + n.n2(x * 2.2, 7) * 0.06;
-      let c = blend(DEEP, BROWN, smoothstep(0.1, 0.55, w));
-      c = blend(c, TOP, smoothstep(0.74, 0.86, w));
+      let c = mix(DEEP, BROWN, smoothstep(0.1, 0.55, w));
+      c = mix(c, TOP, smoothstep(0.74, 0.86, w));
       const seep = smoothstep(0.55, 0.8, 0.5 + n.n3(x * 3, q.y * 1.1, 3)) * smoothstep(0.85, 0.5, up);
-      return [q, blend(blend(c, LIME, seep * 0.55), TURF, smoothstep(0.955, 1, w))];
+      return [q, mix(mix(c, LIME, seep * 0.55), TURF, smoothstep(0.955, 1, w))];
     }
     const s = (v - 0.56) / 0.44, lip = face(x, 1);
     const back = s * 4.6;
@@ -128,7 +127,7 @@ export function basinGeometry(terrain: Terrain, px: number, pz: number): { geome
     const x = Math.cos(a) * r, z = Math.sin(a) * r;
     const inside = floor(Math.min(r, 1.3)) + 0.02 * n.n2(x * 3, z * 3);
     const y = lerp(inside, terrain.height(px + x, pz + z) - here - 0.05 * smoothstep(1.9, 2.1, r) + 0.03 * smoothstep(2.1, 1.7, r), smoothstep(1.2, 1.85, r));
-    return [new THREE.Vector3(x, y, z), blend(SAND, rgb('#a08d6c'), smoothstep(0.9, 1.3, r))];
+    return [new THREE.Vector3(x, y, z), mix(SAND, rgb('#a08d6c'), smoothstep(0.9, 1.3, r))];
   });
   return { geometry, lip, floor };
 }

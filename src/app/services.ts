@@ -4,7 +4,7 @@ import type { Engine } from '../render/engine';
 import type { Progression } from '../systems/progression';
 import type { SaveSystem } from '../systems/save';
 import type { Ui } from '../ui/ui';
-import type { Input } from './input';
+import type { Input } from '../core/input';
 
 /** What every screen may use. Passed in, so nothing reaches for globals. */
 export interface Services {

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { AvatarConfig } from '../systems/save';
+import type { AvatarConfig } from '../config/player';
 import { ball, blend, block, both, cut, egg, grow, limb, meshSdf, mirror, smin, type Sdf, type V3 } from './sdf';
 
 /** Joint positions in the modelling pose. Left is +x, forward is +z. */

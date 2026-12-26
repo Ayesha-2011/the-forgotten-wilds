@@ -1,6 +1,6 @@
 import { h } from '../core/dom';
 import { BRAND } from '../config/branding';
-import type { Services } from '../game/services';
+import type { Services } from '../app/services';
 
 /** A message from Dr. Sen that waits for the player. */
 export function talk(s: Services, lines: string[], done?: string): Promise<void> {

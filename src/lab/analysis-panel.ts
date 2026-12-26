@@ -2,8 +2,9 @@ import { LEAF_CLASS_LABEL, renderLeaf, TRAY } from '../analysis/leaf';
 import { SOURCE_LABEL, type AnalysisReport, type LeafFinding } from '../analysis/types';
 import { h } from '../core/dom';
 import type { EvidenceDef, InvestigationDef } from '../data/types';
-import type { Services } from '../game/services';
-import type { ActiveInvestigation, Difficulty } from '../systems/save';
+import type { Services } from '../app/services';
+import type { Difficulty } from '../config/player';
+import type { ActiveInvestigation } from '../systems/save';
 import { evidenceImage } from '../ui/art';
 
 /** The leaf with the areas that swayed the network painted over it. */

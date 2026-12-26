@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { clamp, damp, lerp, smoothstep } from '../core/noise';
 import { wild } from '../render/shared';
-import type { AvatarConfig } from '../systems/save';
+import type { AvatarConfig } from '../config/player';
 import type { Layer } from './body';
 import { ACCENT, HAIR, OUTFIT, SKIN } from './palette';
 import { BONES, joint, PARENT, type BoneName } from './rig';

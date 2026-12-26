@@ -9,8 +9,8 @@ import { radio } from '../ui/dialogue';
 import { examineCard } from '../ui/examine';
 import { Hud, type Marker } from '../ui/hud';
 import type { World } from '../world/world';
-import type { Action } from './input';
-import type { Services } from './services';
+import type { Action } from '../core/input';
+import type { Services } from '../app/services';
 
 const WALK = 2.15;
 const RUN = 4.7;

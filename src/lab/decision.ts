@@ -1,8 +1,8 @@
 import { h } from '../core/dom';
 import type { InvestigationDef } from '../data/types';
-import type { Services } from '../game/services';
+import type { Services } from '../app/services';
 import type { ActiveInvestigation } from '../systems/save';
-import { DIFFICULTY } from '../systems/save';
+import { DIFFICULTY } from '../config/player';
 import { CITATIONS, type Decision } from '../systems/scoring';
 import { evidenceImage } from '../ui/art';
 import { icon } from '../ui/icons';

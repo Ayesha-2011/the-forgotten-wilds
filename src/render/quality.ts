@@ -1,4 +1,4 @@
-import type { Quality } from '../systems/save';
+import type { Quality } from '../config/player';
 
 export interface QualityLevel {
   name: Exclude<Quality, 'auto'>;

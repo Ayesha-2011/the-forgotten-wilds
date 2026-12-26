@@ -1,7 +1,7 @@
 import { LEAF_CLASS_LABEL } from '../analysis/leaf';
 import { h } from '../core/dom';
 import { LEAF_CLASSES, type InvestigationDef, type LeafClass } from '../data/types';
-import type { Services } from '../game/services';
+import type { Services } from '../app/services';
 import type { ActiveInvestigation } from '../systems/save';
 import { evidenceImage, leafImage, readingRow } from './art';
 import { icon, KIND_LABEL } from './icons';

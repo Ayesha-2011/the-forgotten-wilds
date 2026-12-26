@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { mix, type Rgb } from '../core/color';
+import { rgb } from '../render/color';
 import { clamp, damp, lerp, Noise, smoothstep } from '../core/noise';
 import { Rng } from '../core/rng';
 import { INVESTIGATIONS } from '../data/investigations';
@@ -26,9 +28,6 @@ export const SITES: Record<string, { x: number; z: number; r: number }> = {
   'forgotten-wetlands': { x: 2.4, z: 5, r: 3.6 },
 };
 
-type RGB = [number, number, number];
-const rgb = (hex: string): RGB => { const c = new THREE.Color(hex); return [c.r, c.g, c.b]; };
-const mix = (a: RGB, b: RGB, t: number): RGB => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
 
 /** A hand-built relief model of the region. Places that are not open yet are left unpainted. */
 export class MapScene implements View {
@@ -276,7 +275,7 @@ export class MapScene implements View {
 
   private trees(detail: number): void {
     const rng = new Rng(909);
-    const lists: Record<'round' | 'pine' | 'willow' | 'raw', { x: number; z: number; s: number; c: RGB }[]> = { round: [], pine: [], willow: [], raw: [] };
+    const lists: Record<'round' | 'pine' | 'willow' | 'raw', { x: number; z: number; s: number; c: Rgb }[]> = { round: [], pine: [], willow: [], raw: [] };
     const green = [rgb('#4c6a2e'), rgb('#5f7a37'), rgb('#768c42'), rgb('#3f5a30')];
     const tan = [rgb('#a98b45'), rgb('#93793f'), rgb('#b59b55')];
     const plain = rgb('#cfc3a4');
