@@ -51,6 +51,8 @@ export interface ActiveInvestigation {
   examined: string[];
   observations: Record<string, LeafClass>;
   analysis: AnalysisReport | null;
+  /** Small pictures taken at each clue. */
+  photos?: Record<string, string>;
 }
 
 export interface InvestigationRecord {
@@ -67,6 +69,7 @@ export interface InvestigationRecord {
   bestTotal: number;
   /** Everything correct at least once. */
   solved: boolean;
+  photos?: Record<string, string>;
   before?: string;
   after?: string;
 }
@@ -128,6 +131,7 @@ export class SaveSystem {
       try {
         const slim = structuredClone(this.data);
         for (const r of Object.values(slim.records)) {
+          delete r.photos;
           delete r.before;
           delete r.after;
         }

@@ -22,7 +22,7 @@ export class Progression {
   begin(id: LocationId, difficulty: Difficulty): ActiveInvestigation {
     if (this.status(getInvestigation(id)) === 'locked') throw new Error(`${id} is locked`);
     this.saves.data.settings.difficulty = difficulty;
-    this.saves.data.active = { locationId: id, difficulty, stage: 'field', collected: [], examined: [], observations: {}, analysis: null };
+    this.saves.data.active = { locationId: id, difficulty, stage: 'field', collected: [], examined: [], observations: {}, analysis: null, photos: {} };
     this.saves.save();
     return this.saves.data.active;
   }
@@ -57,7 +57,7 @@ export class Progression {
     const previous = data.records[def.id];
     const record: InvestigationRecord = {
       locationId: def.id, completedAt: Date.now(), difficulty: active.difficulty, collected: [...active.collected], observations: { ...active.observations },
-      analysis: active.analysis, decision, score, grade: sim.grade,
+      analysis: active.analysis, photos: active.photos, decision, score, grade: sim.grade,
       attempts: (previous?.attempts ?? 0) + 1,
       bestTotal: Math.max(previous?.bestTotal ?? 0, score.total),
       solved: (previous?.solved ?? false) || (score.correct && sim.grade === 'good'),
