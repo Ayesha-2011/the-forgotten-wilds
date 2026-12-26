@@ -75,7 +75,7 @@ export class LabScene implements View {
 
   private room(outside: string | null, shadow: number): void {
     const { k, scene } = this;
-    const plaster = k.mat('#8f9a8a', { rough: 0.95, finish: 'paint' });
+    const plaster = k.mat('#8f9a8a', { rough: 0.95, finish: 'plaster' });
     const wood = k.mat('#6d5237', { rough: 0.7, finish: 'wood' });
     // Wall with a window opening to the left of the bench.
     const wall = (w: number, h: number, x: number, y: number) => k.box(w, h, 0.12, plaster, [x, y, -0.72], undefined, 0.004);

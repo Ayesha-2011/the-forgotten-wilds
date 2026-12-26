@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { smoothstep } from '../core/noise';
 import { Rng } from '../core/rng';
 import type { InvestigationDef } from '../data/types';
 import { fernGeometry, flowerGeometry, lilyGeometry, logGeometry, mushroomGeometry, plantMaterial, reedGeometry, rockGeometry, rockMaterial, scatterMesh, type FlowerKind, type Place } from '../render/cover';
@@ -8,11 +9,11 @@ import { disposeTree, G, wildDepth } from '../render/shared';
 import { Sky } from '../render/sky';
 import { bakeSurfaces, type SurfaceSet } from '../render/surfaces';
 import { Terrain } from '../render/terrain';
-import { plantTrees, TREES, woodMaterial } from '../render/trees';
+import { growTree, leafMaterial, plantTrees, TREES, woodMaterial } from '../render/trees';
 import { REFLECTION_LAYER, Water } from '../render/water';
 import { BIOMES, type BiomeSpec, type ScatterSpec } from './biomes';
 import { Life } from './life';
-import { buildProp, type Prop } from './props';
+import { buildProp, youngTree, type Prop } from './props';
 
 export interface Collider {
   x: number;
@@ -90,6 +91,7 @@ export class World implements View {
     G.uPlayer.value.set(0, -99, 0);
     G.uPulse.value.set(0, 0, -1, 0);
     G.uHealth.value = this.condition;
+    G.uRegrow.value = this.regrowth ? 1 : 0;
     this.sky.apply();
   }
 
@@ -276,6 +278,73 @@ export class World implements View {
     return this.condition;
   }
 
+  private regrowth: { group: THREE.Group; grass: Grass; young: { tree: THREE.Group; from: number; size: number }[] } | null = null;
+
+  /** Seen from above, plant detail follows the site instead of the camera, and new growth can appear. */
+  overview(on: boolean): void {
+    if (on && !this.regrowth) this.makeRegrowth();
+    if (on || !this.regrowth) return;
+    this.scene.remove(this.regrowth.group);
+    disposeTree(this.regrowth.group);
+    this.regrowth = null;
+    G.uRegrow.value = 0;
+  }
+
+  /** Plants that only return once the site is healthy: grass over closed paths, flowers, ferns and young trees. */
+  private makeRegrowth(): void {
+    const { x: ax, z: az, r } = this.def.affected;
+    const { terrain, spec } = this;
+    const rng = new Rng(spec.terrain.seed + 77);
+    const group = new THREE.Group();
+    const inside = (x: number, z: number) => Math.hypot(x - ax, z - az) < r * 0.94;
+    const grass = new Grass(terrain, { ...spec.grass, count: 95000, dryCover: 0, overPaths: true, density: (x, z) => (inside(x, z) ? 1 : 0) }, 60, 1, 5);
+    group.add(grass.group);
+
+    const clear = (x: number, z: number, gap: number) => !this.reserved(x, z, gap) && !this.colliders.some((c) => Math.hypot(c.x - x, c.z - z) < c.r + gap * 0.5);
+    for (const s of spec.scatter) {
+      const bloom = s.what.startsWith('flower:');
+      if (!bloom && s.what !== 'fern') continue;
+      const wanted = Math.round((bloom ? 170 : 210) * this.engine.quality.cover);
+      const list: Place[] = [];
+      for (let i = 0; i < wanted * 8 && list.length < wanted; i++) {
+        const a = rng.range(0, 6.283), d = Math.sqrt(rng.next()) * r * 0.94;
+        const x = ax + Math.cos(a) * d, z = az + Math.sin(a) * d;
+        // Flowers come back in drifts.
+        if (terrain.underwater(x, z, 0.1) || !clear(x, z, 0.9) || (bloom && terrain.noise.n2(x * 0.16 + s.count, z * 0.16) < 0.05)) continue;
+        list.push({ x, z, y: terrain.height(x, z) - 0.03, turn: rng.range(0, 6.283), scale: rng.range(s.scale[0], s.scale[1]) * 1.15 });
+      }
+      const mat = plantMaterial({ bloom, persist: 0 });
+      const g = bloom ? flowerGeometry(s.what.slice(7) as FlowerKind, 5) : fernGeometry(6);
+      if (list.length) group.add(scatterMesh(g, mat.material, mat.depth, list, !bloom));
+    }
+
+    const kind = ({ woodland: 'willow', valley: 'oak', wetland: 'alder' } as const)[spec.id as 'woodland'];
+    const young: { tree: THREE.Group; from: number; size: number }[] = [];
+    if (kind) {
+      const shape = youngTree(kind);
+      const leaf = leafMaterial(shape);
+      const bark = woodMaterial(this.surfaces, 'bark', '#c9b79a');
+      const grown = [3, 4, 5].map((seed) => growTree(shape, seed, 0.7));
+      for (let i = 0; i < 400 && young.length < 15; i++) {
+        const a = rng.range(0, 6.283), d = Math.sqrt(rng.next()) * r * 0.8;
+        const x = ax + Math.cos(a) * d, z = az + Math.sin(a) * d;
+        if (terrain.underwater(x, z, 0.2) || !clear(x, z, 2.2) || young.some((o) => Math.hypot(o.tree.position.x - x, o.tree.position.z - z) < 3.2)) continue;
+        const tree = new THREE.Group();
+        const parts = grown[young.length % 3];
+        const leaves = new THREE.Mesh(parts.leaves!, leaf.material);
+        leaves.customDepthMaterial = leaf.depth as THREE.MeshDepthMaterial;
+        tree.add(new THREE.Mesh(parts.wood, bark), leaves);
+        tree.position.set(x, terrain.height(x, z) - 0.05, z);
+        tree.rotation.y = rng.range(0, 6.283);
+        tree.traverse((o) => (o.castShadow = o.receiveShadow = true));
+        group.add(tree);
+        young.push({ tree, from: rng.range(0.25, 0.6), size: rng.range(0.9, 1.45) });
+      }
+    }
+    this.scene.add(group);
+    this.regrowth = { group, grass, young };
+  }
+
   /** Sends a survey ring across the ground from a point. */
   survey(from: THREE.Vector3): void {
     this.pulse = 0;
@@ -314,7 +383,10 @@ export class World implements View {
 
   update(dt: number): void {
     this.onUpdate?.(dt);
-    for (const p of this.props.values()) p.update?.(dt, this.engine.time);
+    for (const p of this.props.values()) {
+      p.update?.(dt, this.engine.time);
+      if (p.heals) p.object.position.y = this.regrowth ? -0.32 * smoothstep(0.3, 0.8, this.condition) : 0;
+    }
     if (this.pulse >= 0) {
       this.pulse += dt;
       const t = this.pulse / 2.6;
@@ -323,7 +395,13 @@ export class World implements View {
       if (t >= 1) this.pulse = -1;
     }
     this.sky.follow(this.focus, this.camera.position);
-    const eye = this.camera.position;
+    const eye = this.regrowth ? this.focus : this.camera.position;
+    G.uEye.value.set(eye.x, eye.z, this.regrowth ? 2.1 : 1);
+    if (this.regrowth) {
+      G.uRegrow.value = 1;
+      this.regrowth.grass.update(eye);
+      for (const y of this.regrowth.young) y.tree.scale.setScalar(Math.max(0.001, smoothstep(y.from, y.from + 0.42, this.condition) * y.size));
+    }
     for (const p of this.patches) p.mesh.visible = Math.hypot(p.x - eye.x, p.z - eye.z) < p.reach;
     this.grass.update(eye);
     this.life.update(this.camera.position);

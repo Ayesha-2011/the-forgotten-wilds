@@ -7,7 +7,6 @@ import { indicatorValue, SIM_MONTHS, visualHealth, type SimPoint, type SimResult
 import type { World } from '../world/world';
 import type { Services } from './services';
 
-const MONTHS = ['October', 'November', 'December', 'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September'];
 const SECONDS = 15;
 
 /** Two simulated years at the site, seen from above. */
@@ -19,7 +18,6 @@ export class Restoration {
   private t = -1.1;
   private speed = 1;
   private finished = false;
-  private readonly fog = { density: 0, max: 0 };
 
   constructor(private readonly s: Services, private readonly def: InvestigationDef, private readonly world: World, private readonly sim: SimResult, private readonly record: InvestigationRecord, private readonly done: () => void) {
     this.rows = def.indicators.map((i) => {
@@ -30,6 +28,7 @@ export class Restoration {
       h('header', null, h('h1', null, def.name), this.date),
       h('ul', { class: 'resto-stats' }, this.rows.map((r) => h('li', null, h('span', null, r.def.label), r.el, h('i', null, r.bar)))),
       h('footer', null, h('div', { class: 'resto-line', role: 'presentation' }, this.fill, h('span', null, 'Your plan begins'), h('span', null, 'One year'), h('span', null, 'Two years')), h('button', { class: 'btn', onclick: () => (this.speed = 7) }, 'Skip ahead')));
+    world.overview(true);
     this.show(sim.points[0], 0);
     world.health = visualHealth(sim.points[0]);
     world.onUpdate = (dt) => this.update(dt);
@@ -38,8 +37,7 @@ export class Restoration {
 
   /** Haze that looks right at eye level hides the site from up here. */
   enter(): void {
-    this.fog.density = G.uFog.value.x;
-    G.uFog.value.x *= 0.42;
+    G.uFog.value.x *= 0.16;
   }
 
   private frame(share: number): void {
@@ -67,7 +65,7 @@ export class Restoration {
 
   private show(point: SimPoint, month: number): void {
     const m = Math.min(SIM_MONTHS, Math.floor(month + 0.001));
-    this.date.textContent = m >= SIM_MONTHS ? 'September, two years on' : `${MONTHS[m % 12]}, ${m < 12 ? 'first year' : 'second year'}`;
+    this.date.textContent = m >= SIM_MONTHS ? 'Two simulated years on' : m < 1 ? 'Before your plan' : `Month ${m} of ${SIM_MONTHS}`;
     this.fill.style.width = `${(month / SIM_MONTHS) * 100}%`;
     for (const r of this.rows) {
       const v = indicatorValue(this.def, r.def, point);
@@ -106,11 +104,10 @@ export class Restoration {
   private photo(share: number): string {
     this.frame(share);
     this.world.camera.updateMatrixWorld();
-    return this.s.engine.capture(880, 495, 0.8);
+    return this.s.engine.capture(880, 495, 0.8, true);
   }
 
   leave(): void {
     this.world.onUpdate = null;
-    if (this.fog.density) G.uFog.value.x = this.fog.density;
   }
 }

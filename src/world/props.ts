@@ -1,11 +1,13 @@
 import * as THREE from 'three';
+import { renderLeaf } from '../analysis/leaf';
 import { smoothstep } from '../core/noise';
 import { Rng } from '../core/rng';
 import type { EvidenceDef } from '../data/types';
-import { flowerGeometry, plantMaterial, reedGeometry, rockGeometry, rockMaterial, scatterMesh, type Place } from '../render/cover';
+import { fernGeometry, flowerGeometry, plantMaterial, reedGeometry, rockGeometry, rockMaterial, scatterMesh, type Place } from '../render/cover';
 import type { SurfaceSet } from '../render/surfaces';
-import type { Terrain } from '../render/terrain';
+import { earthMaterial, groundMaterial, type Terrain } from '../render/terrain';
 import { growTree, leafMaterial, TREES, woodMaterial, type TreeSpec } from '../render/trees';
+import { bankGeometry, pitGeometry, rootGeometry } from './earth';
 import { Kit, printed } from './kit';
 
 export interface Prop {
@@ -18,6 +20,8 @@ export interface Prop {
   eye: [number, number, number];
   /** True when the prop places its own parts at world height. */
   free?: boolean;
+  /** Damage that sinks out of sight as the site recovers. */
+  heals?: boolean;
   update?: (dt: number, time: number) => void;
 }
 
@@ -46,13 +50,18 @@ function ribbon(k: Kit, y: number, r: number, color: string): THREE.Object3D {
   return k.group(band, tail(1), tail(-1));
 }
 
+/** The shape of a tree in its first years. */
+export function youngTree(kind: 'willow' | 'oak' | 'alder'): TreeSpec {
+  const base: TreeSpec = TREES[kind];
+  return {
+    ...base, height: 2.9, radius: 0.052, children: [13, 5, 0], angle: [0.8, 0.7, 0.4], ratio: [0.44, 0.5, 0.4], clear: 0.24, flare: 0.6, roots: 0, lean: 0.03,
+    leafSize: kind === 'willow' ? 0.72 : 0.44, leavesPerTwig: 5, lift: 0.05, stress: { ...base.stress, loss: 0.42 },
+  };
+}
+
 function sapling(kind: 'willow' | 'oak', seed: number, tag: string): Builder {
   return (_e, c, k) => {
-    const base: TreeSpec = TREES[kind];
-    const spec: TreeSpec = {
-      ...base, height: 2.9, radius: 0.052, children: [13, 5, 0], angle: [0.8, 0.7, 0.4], ratio: [0.44, 0.5, 0.4], clear: 0.24, flare: 0.6, roots: 0, lean: 0.03,
-      leafSize: kind === 'willow' ? 0.72 : 0.44, leavesPerTwig: 5, lift: 0.05, stress: { ...base.stress, loss: 0.42 },
-    };
+    const spec = youngTree(kind);
     const tree = growTree(spec, seed, Math.max(0.7, c.detail));
     const wood = new THREE.Mesh(tree.wood, woodMaterial(c.surfaces, 'bark', '#c9b79a'));
     const g = k.group(wood, ribbon(k, 0.62, 0.062, tag));
@@ -163,7 +172,7 @@ const BUILD: Record<string, Builder> = {
   'sapling-chlorotic': sapling('oak', 88, '#d97a2b'),
   'sapling-healthy': (e, c, k) => sapling(e.leaf?.species === 'oak' ? 'oak' : 'willow', 52, '#5a8fb0')(e, c, k),
 
-  'soil-core'(_e, _c, k) {
+  'soil-core'(e, _c, k) {
     const steel = k.mat(STEEL, { metal: 0.92, rough: 0.28, finish: 'metal' });
     const wood = k.mat(WOOD, { finish: 'wood' });
     const g = k.group(
@@ -171,26 +180,41 @@ const BUILD: Record<string, Builder> = {
       k.mesh(new THREE.CapsuleGeometry(0.022, 0.42, 6, 16), k.mat('#c2602c', { rough: 0.55 }), [-0.025, 0.96, 0.045], [0, 0, Math.PI / 2 + 0.05]),
       k.cyl(0.05, 0.085, 0.05, k.mat('#5b4a35', { finish: 'soil', rough: 1 }), [0, 0.02, 0]),
     );
-    // The core lies in a split tray, showing its layers.
-    const tray = k.mesh(new THREE.CylinderGeometry(0.062, 0.062, 0.86, 28, 1, true, 0, Math.PI), k.mat('#dcd8ca', { rough: 0.35, double: true }), [0.42, 0.09, 0.25], [Math.PI / 2, 0, 1.2]);
-    tray.rotation.set(0, 0.5, 0);
-    tray.quaternion.setFromEuler(new THREE.Euler(Math.PI / 2, 0, Math.PI / 2 + 0.6, 'YXZ'));
-    g.add(tray);
-    const along = new THREE.Vector3(0, 1, 0).applyQuaternion(tray.quaternion);
-    const layers: [string, number][] = [['#8d857a', 0.15], ['#6b5743', 0.17], ['#8a6a45', 0.2], ['#a5814f', 0.2]];
-    let at = -0.38;
+    // The core lies in a split tray, open side up, showing its layers.
+    const core = new THREE.Group();
+    const half = new THREE.CylinderGeometry(0.066, 0.066, 0.9, 32, 1, true, 0, Math.PI).rotateZ(-Math.PI / 2);
+    core.add(k.mesh(half, k.mat('#cfccbf', { rough: 0.4, double: true })));
+    const healthy = e.id.startsWith('sm');
+    const layers: [string, number][] = healthy ? [['#3f3022', 0.34], ['#4e3b29', 0.24], ['#6b5138', 0.2]] : [['#8d867c', 0.14], ['#7d6c58', 0.18], ['#96754c', 0.24], ['#a98656', 0.22]];
+    const mud = new Rng(e.position[0] + 60);
+    let at = -0.4;
     for (const [color, len] of layers) {
-      const m = k.cyl(0.05, 0.05, len - 0.012, k.mat(color, { finish: 'soil', rough: 1 }), [0, 0, 0], [0, 0, 0], 22);
-      m.quaternion.copy(tray.quaternion);
-      m.position.copy(tray.position).addScaledVector(along, at + len / 2);
+      const geo = new THREE.CylinderGeometry(0.054, 0.054, len - 0.008, 30, 14).rotateZ(Math.PI / 2);
+      const p = geo.attributes.position;
+      for (let i = 0; i < p.count; i++) {
+        const n = 1 + _c.terrain.noise.n3(p.getX(i) * 26 + at * 40, p.getY(i) * 34, p.getZ(i) * 34) * (healthy ? 0.22 : 0.07);
+        p.setY(i, p.getY(i) * n);
+        p.setZ(i, p.getZ(i) * n);
+      }
+      geo.computeVertexNormals();
+      core.add(k.mesh(geo, k.mat(color, { finish: 'soil', rough: 1 }), [at + len / 2, 0.008, 0]));
       at += len;
-      g.add(m);
     }
-    g.add(k.box(0.5, 0.012, 0.34, k.mat('#46655b', { finish: 'cloth', rough: 0.95 }), [0.42, 0.012, 0.25], [0, 0.6, 0]));
+    if (healthy) {
+      const root = k.mat('#cdb890', { rough: 0.9 });
+      for (let i = 0; i < 26; i++) {
+        const x = mud.range(-0.38, 0.1), z = mud.range(-0.035, 0.035);
+        core.add(k.tube([[x, 0.055, z], [x + mud.gauss() * 0.02, 0.07, z + mud.gauss() * 0.02], [x + mud.range(0.02, 0.07), 0.056, z + mud.gauss() * 0.025]], 0.0014, root, 8, 5));
+      }
+    }
+    core.position.set(0.44, 0.09, 0.34);
+    core.rotation.y = 0.42;
+    g.add(core);
+    g.add(k.box(1.02, 0.012, 0.36, k.mat('#46655b', { finish: 'cloth', rough: 0.95 }), [0.44, 0.016, 0.34], [0, 0.42, 0]));
     const b = bucketOfTools(k);
     b.position.set(-0.5, 0, 0.2);
     g.add(b, k.box(0.16, 0.012, 0.24, wood, [-0.2, 0.02, 0.5], [0, 0.5, 0]));
-    return { object: g, colliders: [{ x: 0, z: 0, r: 0.2 }], look: [0.2, 0.25, 0.15], eye: [0.75, 1.15, 1.25] };
+    return { object: g, colliders: [{ x: 0, z: 0, r: 0.2 }], look: [0.24, 0.12, 0.2], eye: [0.62, 1.1, 1.18] };
   },
 
   'track-ruts'(_e, c, k) {
@@ -201,35 +225,42 @@ const BUILD: Record<string, Builder> = {
     const n = c.terrain.noise;
     const [dx, dz] = [-0.682, -0.731];
     const spot = (u: number, v: number): [number, number] => [px + dx * u - dz * v, pz + dz * u + dx * v];
+    const RUTS = [[-0.72, 0.115], [0.74, 0.095]] as const;
+    const bow = (u: number) => Math.sin(u * 0.55) * 0.07;
+    const inRut = (u: number, v: number) => Math.max(...RUTS.map(([s]) => smoothstep(0.23, 0.12, Math.abs(v - bow(u) - s))));
     const rut = (u: number, v: number) => {
-      const wander = Math.sin(u * 0.55) * 0.07;
       let y = 0;
-      for (const [s, depth] of [[-0.72, 0.15], [0.74, 0.12]]) {
-        const d = v - wander - s, a = Math.abs(d);
-        const deep = depth * (0.72 + 0.5 * n.n2(u * 0.5 + s * 9, 3));
-        y -= deep * smoothstep(0.24, 0.13, a);
-        // Mud squeezed up along both edges.
-        y += 0.05 * Math.exp(-(((a - 0.3) / 0.075) ** 2)) * (0.75 + 0.5 * n.n2(u * 2.6, s * 7 + v));
+      for (const [s, depth] of RUTS) {
+        const a = Math.abs(v - bow(u) - s);
+        y -= depth * (0.8 + 0.4 * n.n2(u * 0.5 + s * 9, 3)) * smoothstep(0.23, 0.13, a);
+        // Mud squeezed up along both edges, broken here and there.
+        y += 0.028 * Math.exp(-(((a - 0.285) / 0.055) ** 2)) * Math.max(0, 0.75 + 0.9 * n.n2(u * 3.1, s * 7 + v));
         // Chevron tread left in the floor of the rut.
-        if (a < 0.15) y += 0.02 * smoothstep(-0.25, 0.35, Math.sin((u + a * 0.75) * 40)) * smoothstep(0.15, 0.11, a);
+        if (a < 0.15) y += 0.017 * smoothstep(-0.2, 0.3, Math.sin((u + a * 0.75) * 34)) * smoothstep(0.15, 0.11, a);
       }
       return y;
     };
     const base = (u: number, v: number) => { const [x, z] = spot(u, v); return c.terrain.height(x, z); };
     const mudGeo = new THREE.PlaneGeometry(L, W, NL, NW).rotateX(-Math.PI / 2);
     const mp = mudGeo.attributes.position;
+    const shade = new Float32Array(mp.count * 3);
     for (let i = 0; i < mp.count; i++) {
       const u = mp.getX(i), v = mp.getZ(i);
-      const edge = Math.min(smoothstep(L / 2, L / 2 - 1.1, Math.abs(u)), smoothstep(W / 2, W / 2 - 0.55, Math.abs(v) + 0.16 * n.n2(u * 1.7, v)));
+      const edge = Math.min(smoothstep(L / 2, L / 2 - 1.5, Math.abs(u)), smoothstep(W / 2, W / 2 - 0.75, Math.abs(v) + 0.3 * n.n2(u * 1.3, v)));
       const [x, z] = spot(u, v);
-      mp.setXYZ(i, x - px, base(u, v) + 0.13 * edge - 0.09 * (1 - edge) + rut(u, v) * edge + 0.013 * n.fbm(x * 5, z * 5) + 0.004 * n.n2(x * 26, z * 26), z - pz);
+      const wet = inRut(u, v) * edge;
+      mp.setXYZ(i, x - px, base(u, v) + 0.15 * edge - 0.05 * (1 - edge) + rut(u, v) * edge + 0.01 * n.fbm(x * 4, z * 4), z - pz);
+      shade.set([1 - wet * 0.52, 1 - wet * 0.56, 1 - wet * 0.6], i * 3);
     }
+    mudGeo.setAttribute('color', new THREE.BufferAttribute(shade, 3));
     mudGeo.computeVertexNormals();
-    g.add(k.mesh(mudGeo, k.mat('#9a7d57', { finish: 'soil', rough: 0.95, double: true })));
+    // The strip is turned as it is laid out, which can flip its faces.
+    if (mudGeo.attributes.normal.getY(0) < 0) mudGeo.index!.array.reverse(), mudGeo.computeVertexNormals();
+    g.add(k.mesh(mudGeo, groundMaterial(c.surfaces, 'path', '#ead9bd')));
     // Rain still lying in the ruts.
     const water = k.mat('#4a5046', { rough: 0.04, metal: 0.35 });
     for (const [u, s, len] of [[0.35, -0.72, 1.5], [-1.7, 0.74, 1.15], [1.95, 0.74, 0.9]]) {
-      const level = base(u, s) + 0.055;
+      const level = base(u, s) + 0.082;
       const pool = new THREE.PlaneGeometry(len, 0.5, 30, 10).rotateX(-Math.PI / 2);
       const pp = pool.attributes.position;
       for (let i = 0; i < pp.count; i++) {
@@ -252,7 +283,7 @@ const BUILD: Record<string, Builder> = {
     // A scale bar lies between the ruts for the photograph.
     const y = c.terrain.height(px, pz);
     for (let i = 0; i < 5; i++) g.add(k.box(0.1, 0.012, 0.045, i % 2 ? k.mat('#f0ede2') : cone, [-0.2 + i * 0.1, y + 0.16, 0.05]));
-    return { object: g, free: true, look: [-0.1, 0.06, -0.05], eye: [1.25, 1.1, 1.75] };
+    return { object: g, free: true, heals: true, look: [-0.1, 0.06, -0.05], eye: [1.5, 1.45, 1.75] };
   },
 
   'litter-frame'(_e, c, k) {
@@ -291,18 +322,25 @@ const BUILD: Record<string, Builder> = {
       p.fillText('Mowing record', 30, 62);
       p.fillRect(30, 80, w - 60, 3);
       p.font = 'italic 25px Georgia';
-      for (let i = 0; i < 12; i++) {
+      const line = (text: string, note: string, y: number) => {
         p.fillStyle = '#4b5348';
-        p.fillText(`${4 + i * 14 > 28 ? ((4 + i * 14) % 28) + 1 : 4 + i * 14} ${['Apr', 'May', 'May', 'Jun', 'Jun', 'Jul', 'Jul', 'Aug', 'Aug', 'Sep', 'Sep', 'Oct'][i]}`, 34, 122 + i * 34);
-        p.fillText('cut, 4 cm', 178, 122 + i * 34);
+        p.fillText(text, 34, y);
+        p.fillText(note, text.length > 9 ? 234 : 178, y);
         p.strokeStyle = '#2f5a86';
         p.lineWidth = 3;
         p.beginPath();
-        p.moveTo(330, 116 + i * 34);
-        p.lineTo(340, 124 + i * 34);
-        p.lineTo(360, 100 + i * 34);
+        p.moveTo(350, y - 7);
+        p.lineTo(360, y + 1);
+        p.lineTo(382, y - 24);
         p.stroke();
-      }
+      };
+      ['9 April', '2 May', '25 May', '17 June', '10 July'].forEach((d, i) => line(d, 'cut, 4 cm', 128 + i * 42));
+      p.fillStyle = '#2c3a30';
+      p.fillRect(30, 324, w - 60, 2);
+      p.font = '700 25px Georgia';
+      p.fillText('Three years ago and before', 34, 366);
+      p.font = 'italic 25px Georgia';
+      ['Early September', 'Early September', 'Early September'].forEach((d, i) => line(d, 'one cut', 410 + i * 42));
     });
     g.add(k.box(0.42, 0.56, 0.006, k.mat('#ffffff', { map: sheet, rough: 0.85 }), [-0.2, 1.3, 0.024], [0, 0, 0.015], 0.002));
     const plan = printed(300, 380, (p, w, h) => {
@@ -365,19 +403,40 @@ const BUILD: Record<string, Builder> = {
     return { object: g, look: [0, 0.12, 0], eye: [0.3, 1.35, 1.25] };
   },
 
-  'cut-knapweed'(_e, _c, k) {
+  'cut-knapweed'(e, _c, k) {
     const g = new THREE.Group();
     const rng = new Rng(12);
-    const m = plantMaterial({ bloom: true, persist: 1 });
-    g.add(scatterMesh(flowerGeometry('knapweed', 5), m.material, m.depth, sprinkle(rng, 3, 0.12, [1, 1.2]), true));
+    // Cut again and again, the plant keeps its leaves pressed flat to the ground.
+    const px = 192;
+    const picture = new THREE.DataTexture(renderLeaf(e.leaf!, px), px, px);
+    picture.colorSpace = THREE.SRGBColorSpace;
+    picture.flipY = true;
+    picture.magFilter = THREE.LinearFilter;
+    picture.minFilter = THREE.LinearMipmapLinearFilter;
+    picture.generateMipmaps = true;
+    picture.anisotropy = 8;
+    picture.needsUpdate = true;
+    const green = k.mat('#dfe6c8', { map: picture, rough: 0.7, double: true });
+    green.alphaTest = 0.5;
+    for (let i = 0; i < 12; i++) {
+      const len = (i > 7 ? 0.17 : 0.27) * rng.range(0.85, 1.15);
+      const leaf = new THREE.PlaneGeometry(len, len, 6, 14).translate(0, len * 0.46, 0).rotateX(-Math.PI / 2);
+      const p = leaf.attributes.position;
+      for (let v = 0; v < p.count; v++) {
+        const t = -p.getZ(v) / len;
+        p.setY(v, 0.016 + (i > 7 ? 0.07 : 0.035) * Math.sin(Math.max(0, Math.min(1, t)) * 2.5) + Math.abs(p.getX(v)) * 0.35);
+      }
+      leaf.computeVertexNormals();
+      g.add(k.mesh(leaf, green, [0, i * 0.0012, 0], [0, i * 2.399 + rng.gauss() * 0.15, 0]));
+    }
     const stalk = k.mat('#8c9a58', { rough: 0.8 });
     const cut = k.mat('#d9d3a4', { rough: 0.9 });
     for (let i = 0; i < 34; i++) {
       const a = rng.range(0, 6.28), r = 0.1 + Math.sqrt(rng.next()) * 0.5, h = rng.range(0.05, 0.1);
       g.add(k.cyl(0.006, 0.0055, h, stalk, [Math.cos(a) * r, h / 2, Math.sin(a) * r], [rng.gauss() * 0.1, 0, rng.gauss() * 0.1], 8), k.cyl(0.0055, 0.0055, 0.003, cut, [Math.cos(a) * r, h + 0.001, Math.sin(a) * r], [0, 0, 0], 8));
     }
-    g.add(ribbon(k, 0.03, 0.02, '#d97a2b'), k.cyl(0.006, 0.006, 0.8, k.mat(STEEL, { metal: 0.8 }), [0.36, 0.38, -0.1], [0, 0, 0.04], 8), k.mesh(new THREE.PlaneGeometry(0.17, 0.11), k.mat('#e0672c', { double: true }), [0.43, 0.7, -0.1], [0, 0.3, 0]));
-    return { object: g, look: [0, 0.3, 0], eye: [0.5, 0.95, 1.05] };
+    g.add(k.cyl(0.006, 0.006, 0.8, k.mat(STEEL, { metal: 0.8 }), [0.36, 0.38, -0.1], [0, 0, 0.04], 8), k.mesh(new THREE.PlaneGeometry(0.17, 0.11), k.mat('#e0672c', { double: true }), [0.43, 0.7, -0.1], [0, 0.3, 0]));
+    return { object: g, look: [0.04, 0.06, 0], eye: [0.2, 0.78, 0.62] };
   },
 
   'transect-camera'(e, c, k) {
@@ -415,79 +474,90 @@ const BUILD: Record<string, Builder> = {
     return { object: g, look: [0, 0.05, 0], eye: [0.2, 1.05, 1.05] };
   },
 
-  'soil-pit'(_e, c, k) {
-    // The hole is part of the terrain. This adds the clean-cut face with its layers.
-    const g = new THREE.Group();
-    const y0 = c.terrain.height(_e.position[0] - 1.6, _e.position[1] - 1.2) - c.terrain.height(..._e.position);
-    const layers: [string, number][] = [['#4a3827', 0.18], ['#6d543a', 0.2], ['#8c7452', 0.22], ['#b3a27e', 0.2], ['#c9bc9c', 0.24]];
-    let y = Math.max(0.75, y0) + 0.05;
-    for (const [color, h] of layers) {
-      const m = k.box(1.7, h, 0.3, k.mat(color, { finish: 'soil', rough: 1 }), [0, y - h / 2, -0.72], undefined, 0.02);
-      const p = m.geometry.attributes.position;
-      for (let i = 0; i < p.count; i++) p.setZ(i, p.getZ(i) + c.terrain.noise.n3(p.getX(i) * 6, p.getY(i) * 6 + y * 9, 3) * 0.035);
-      m.geometry.computeVertexNormals();
-      g.add(m);
-      y -= h;
-    }
+  'soil-pit'(e, c, k) {
+    // The hollow is part of the terrain. This adds finely cut walls that show the layers.
+    const pit = pitGeometry(c.terrain, e.position[0], e.position[1], e.turn ?? 0);
+    const { rim } = pit;
+    const g = k.group(k.mesh(pit.walls, earthMaterial(c.surfaces, 'moss')));
     const rng = new Rng(44);
-    const root = k.mat('#7d6043', { rough: 0.9 });
-    for (let i = 0; i < 12; i++) {
-      const x = rng.range(-0.7, 0.7), top = Math.max(0.75, y0);
-      g.add(k.tube([[x, top - 0.02, -0.56], [x + rng.gauss() * 0.06, top - 0.12, -0.5], [x + rng.gauss() * 0.1, top - rng.range(0.2, 0.36), -0.53]], rng.range(0.004, 0.011), root, 14, 7));
+    const bark = woodMaterial(c.surfaces, 'bark', '#c4a67c', 0);
+    for (let i = 0; i < 46; i++) {
+      const big = i < 9;
+      const u = rng.range(0.12, 0.88), d0 = big ? rng.range(0.04, 0.3) : rng.range(0.02, 0.42);
+      const drift = rng.gauss() * 0.05, len = big ? rng.range(0.25, 0.5) : rng.range(0.06, 0.2);
+      const pts = Array.from({ length: 6 }, (_, q) => {
+        const t = q / 5, at = pit.onWall(Math.min(0.99, Math.max(0.01, u + drift * t + rng.gauss() * 0.004)), d0 + len * t);
+        const away = new THREE.Vector3(-at.x, 0, 0.35 - at.z).normalize();
+        return at.addScaledVector(away, 0.012 + Math.sin(t * Math.PI) * (big ? 0.05 : 0.035) - (t === 0 ? 0.04 : 0));
+      });
+      g.add(k.mesh(rootGeometry(pts, big ? rng.range(0.009, 0.018) : rng.range(0.0018, 0.004), i), bark));
     }
-    const chalk = k.mat('#e9e4d2', { finish: 'stone', rough: 0.95 });
-    for (let i = 0; i < 26; i++) g.add(k.mesh(rockGeometry(i % 5, 2), chalk, [rng.range(-0.75, 0.75), rng.range(-0.25, 0.25), -0.56 + rng.next() * 0.05], [rng.next() * 3, rng.next() * 3, 0])).children.at(-1)!.scale.setScalar(rng.range(0.012, 0.035));
-    // Measuring staff.
-    for (let i = 0; i < 9; i++) g.add(k.box(0.045, 0.1, 0.012, i % 2 ? k.mat('#e9e5d8') : k.mat('#b7402c'), [0.6, -0.1 + i * 0.1, -0.53]));
-    const spoil = k.mesh(rockGeometry(9, 5, 0.5), k.mat('#8a7250', { finish: 'soil', rough: 1 }), [1.75, Math.max(0.6, y0) - 0.05, -0.2]);
-    spoil.scale.set(0.7, 0.55, 0.6);
-    g.add(spoil, k.cyl(0.016, 0.016, 1.2, k.mat(WOOD, { finish: 'wood' }), [1.65, Math.max(0.6, y0) + 0.55, -0.1], [0.2, 0, -0.35]), k.ball(0.03, k.mat(WOOD, { finish: 'wood' }), [1.86, Math.max(0.6, y0) + 1.12, 0.02]));
-    return { object: g, colliders: [{ x: 1.75, z: -0.2, r: 0.6 }], look: [0, 0.35, -0.55], eye: [0.3, 1.55, 1.15] };
+    // Lime grit works loose from the pale bands and collects at the foot.
+    const chalk = k.mat('#f1ead6', { finish: 'stone', rough: 0.95 });
+    for (let i = 0; i < 90; i++) {
+      const loose = i > 55, u = rng.range(0.16, 0.84);
+      const at = loose ? new THREE.Vector3(rng.range(-0.85, 0.85), 0.012, rng.range(-0.75, 0.3)) : pit.onWall(u, [0.25, 0.4, 0.5][i % 3] + rng.gauss() * 0.012);
+      const m = k.mesh(rockGeometry(i % 5, 2), chalk, [at.x, at.y, at.z], [rng.next() * 3, rng.next() * 3, 0]);
+      m.scale.setScalar(rng.range(0.007, loose ? 0.028 : 0.019));
+      g.add(m);
+    }
+    // Measuring staff, trowel and the drop bottle for the acid test.
+    const back = pit.onWall(0.62, 0.5);
+    for (let i = 0; i < 10; i++) g.add(k.box(0.042, 0.1, 0.011, i % 2 ? k.mat('#ece8db') : k.mat('#b7402c'), [back.x, rim - 0.93 + i * 0.1, back.z + 0.1], [-0.06, 0, 0]));
+    const steel = k.mat(STEEL, { metal: 0.9, rough: 0.35, finish: 'metal' });
+    const blade = new THREE.ConeGeometry(0.045, 0.17, 4, 1).scale(1, 1, 0.14);
+    g.add(k.mesh(blade, steel, [-0.42, 0.03, 0.02], [-Math.PI / 2, 0, 0.7]), k.cyl(0.013, 0.015, 0.12, k.mat(WOOD, { finish: 'wood' }), [-0.53, 0.035, 0.11], [Math.PI / 2, 0, 0.75], 14));
+    g.add(k.lathe([[0, 0], [0.032, 0], [0.034, 0.01], [0.034, 0.08], [0.014, 0.1], [0.013, 0.115]], k.mat('#7b4a22', { rough: 0.12 }), [0.42, 0.012, -0.1]), k.cyl(0.014, 0.01, 0.035, k.mat('#26312c', { rough: 0.6 }), [0.42, 0.142, -0.1], [0, 0, 0], 16));
+    return { object: g, colliders: [{ x: -1.25, z: -0.3, r: 0.35 }, { x: 1.25, z: -0.3, r: 0.35 }, { x: 0, z: -1.2, r: 0.4 }], look: [0.12, rim * 0.46, -0.9], eye: [0.34, rim + 0.5, 1.15] };
   },
 
-  'root-bank'(_e, c, k) {
-    const g = new THREE.Group();
-    const bank = k.mesh(rockGeometry(23, 6, 0.75), k.mat('#75593b', { finish: 'soil', rough: 1 }), [0, 0.25, -1.5]);
-    bank.scale.set(2.6, 1.7, 1.5);
-    g.add(bank);
-    const wood = woodMaterial(c.surfaces, 'bark', '#d2b894');
+  'root-bank'(e, c, k) {
+    const bank = bankGeometry(c.terrain.noise);
+    const g = k.group(k.mesh(bank.geometry, earthMaterial(c.surfaces, 'moss')));
+    const bark = woodMaterial(c.surfaces, 'bark', '#d9bd94', 0);
+    const crust = k.mat('#c9b691', { finish: 'stone', rough: 0.95 });
     const rng = new Rng(63);
-    const surface = new THREE.Raycaster();
-    bank.updateMatrixWorld(true);
-    for (let i = 0; i < 15; i++) {
-      const x0 = rng.range(-1.7, 1.7);
+    for (let i = 0; i < 17; i++) {
+      const big = i < 7;
+      let x = (i / 16 - 0.5) * 3.7 + rng.gauss() * 0.12;
+      if (big) x = (i / 6 - 0.5) * 2.7 + rng.gauss() * 0.1;
+      const swing = rng.gauss() * 0.16, foot = big ? rng.range(0.08, 0.32) : rng.range(0.25, 0.6);
       const pts: THREE.Vector3[] = [];
-      let x = x0;
-      for (let s = 0; s <= 7; s++) {
-        const y = 1.45 - s * 0.22;
-        surface.set(new THREE.Vector3(x, y, 3), new THREE.Vector3(0, 0, -1));
-        const hit = surface.intersectObject(bank)[0];
-        pts.push(new THREE.Vector3(x, y, (hit?.point.z ?? -1.2) + 0.03 + (s % 2) * 0.03));
-        x += rng.gauss() * 0.13 + (x0 > 0 ? 0.03 : -0.03);
+      for (let q = 0; q <= 8; q++) {
+        const t = q / 8;
+        // Each root leaves the soil under the lip, hangs clear of the hollow and goes back in lower down.
+        pts.push(bank.face(x, 0.965 - t * (0.965 - foot), (t < 0.05 ? -0.12 : 0.03) + Math.sin(t * Math.PI) * (big ? 0.15 : 0.09) - (t > 0.95 ? 0.1 : 0)));
+        x += swing * 0.55 + rng.gauss() * 0.05;
       }
-      const r = i < 5 ? rng.range(0.05, 0.085) : rng.range(0.012, 0.035);
-      const geo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 40, r, 12);
-      const p = geo.attributes.position, uv = geo.attributes.uv;
-      const curve = new THREE.CatmullRomCurve3(pts);
-      for (let q = 0; q < p.count; q++) {
-        const t = uv.getX(q);
-        const cc = curve.getPointAt(t);
-        const s = 1 - t * 0.75 + 0.12 * Math.sin(t * 30 + i);
-        p.setXYZ(q, cc.x + (p.getX(q) - cc.x) * s, cc.y + (p.getY(q) - cc.y) * s, cc.z + (p.getZ(q) - cc.z) * s);
-        uv.setXY(q, uv.getY(q) * 1.5, t * 1.4);
+      g.add(k.mesh(rootGeometry(pts, big ? rng.range(0.045, 0.085) : rng.range(0.014, 0.028), i), bark));
+      // The fine feeding roots are short and stubby, with a pale crust.
+      for (let f = 0; f < (big ? 26 : 15); f++) {
+        const from = pts[1 + (f % 7)].clone().lerp(pts[2 + (f % 7)], rng.next());
+        const dir = new THREE.Vector3(rng.gauss(), -0.5 + rng.gauss() * 0.4, 0.45 + rng.next() * 0.5).normalize();
+        const len = rng.range(0.05, 0.13);
+        const fine: THREE.Vector3[] = [from];
+        for (let q = 1; q <= 4; q++) {
+          dir.add(new THREE.Vector3(rng.gauss() * 0.42, -0.22 + rng.gauss() * 0.22, rng.gauss() * 0.22 - 0.1)).normalize();
+          fine.push(fine[q - 1].clone().addScaledVector(dir, len / 4));
+        }
+        g.add(k.mesh(rootGeometry(fine, rng.range(0.0028, 0.0052), f, 0.2), crust));
       }
-      geo.computeVertexNormals();
-      geo.setAttribute('aSway', new THREE.Float32BufferAttribute(new Float32Array(p.count), 1));
-      g.add(new THREE.Mesh(geo, wood));
     }
+    const top = bank.face(0.1, 1);
     const oak = growTree(TREES.oak, 519, c.detail);
-    const trunk = new THREE.Mesh(oak.wood, woodMaterial(c.surfaces, 'bark'));
     const leaf = leafMaterial(TREES.oak);
     const crown = new THREE.Mesh(oak.leaves!, leaf.material);
     crown.customDepthMaterial = leaf.depth as THREE.MeshDepthMaterial;
-    for (const m of [trunk, crown]) m.position.set(0.1, 1.25, -1.75);
+    const trunk = new THREE.Mesh(oak.wood, woodMaterial(c.surfaces, 'bark'));
+    for (const m of [trunk, crown]) m.position.set(0.1, top.y - 0.16, top.z - 0.92);
     g.add(trunk, crown);
-    return { object: g, colliders: [{ x: -1.5, z: -1.4, r: 1.2 }, { x: 0, z: -1.5, r: 1.45 }, { x: 1.5, z: -1.4, r: 1.2 }], look: [0, 0.75, -0.4], eye: [0.5, 1.35, 1.75] };
+    const fern = plantMaterial({ persist: 0.8 });
+    const places: Place[] = Array.from({ length: 13 }, (_, i) => {
+      const x = (i / 12 - 0.5) * 4.2 + rng.gauss() * 0.12, lip = bank.face(x, 1);
+      return { x, y: lip.y - 0.02, z: lip.z - 0.22 - rng.next() * 0.5, turn: rng.range(0, 6.28), scale: rng.range(0.4, 0.75) };
+    }).filter((p) => Math.abs(p.x - 0.1) > 0.7);
+    g.add(scatterMesh(fernGeometry(4), fern.material, fern.depth, places, true));
+    return { object: g, colliders: [-2.1, -1.4, -0.7, 0, 0.7, 1.4, 2.1].map((x) => ({ x, z: -0.75, r: 0.85 })), look: [0.05, 0.72, -0.05], eye: [0.45, 1.02, 1.75] };
   },
 
   'limestone-wash'(_e, c, k) {
@@ -518,7 +588,7 @@ const BUILD: Record<string, Builder> = {
     g.add(k.box(0.08, 1.4, 0.08, post, [sx, sy + 0.62, sz]), k.box(0.72, 0.4, 0.03, k.mat('#ffffff', { map: sign, finish: 'paint' }), [sx, sy + 1.2, sz + 0.05], [0, -0.5, 0.02]));
     // Everything above is placed in world space.
     g.position.set(-px, 0, -pz);
-    return { object: k.group(g), free: true, look: [0, 0.05, 0], eye: [-0.9, 1.45, 1.6] };
+    return { object: k.group(g), free: true, heals: true, look: [0, 0.05, 0], eye: [-0.9, 1.45, 1.6] };
   },
 
   'water-sampler'(_e, c, k) {

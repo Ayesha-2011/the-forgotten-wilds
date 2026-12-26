@@ -18,6 +18,8 @@ export interface GrassSpec {
   /** Share of tufts that survive in unhealthy ground. */
   dryCover: number;
   density: (x: number, z: number) => number;
+  /** Grows on paths as well. */
+  overPaths?: boolean;
 }
 
 const CHUNK = 12;
@@ -42,7 +44,7 @@ export class Grass {
       const r = Math.hypot(x, z);
       if (rng.next() > spec.density(x, z) * smoothstep(56, 46, r)) continue;
       const p = terrain.pathDistance(x, z);
-      if (p < 0.25 && rng.next() > smoothstep(-0.6, 0.9, p) * 0.6) continue;
+      if (spec.overPaths ? p > 0.6 : p < 0.25 && rng.next() > smoothstep(-0.6, 0.9, p) * 0.6) continue;
       const y = terrain.height(x, z);
       if (terrain.spec.waterLevel !== null && y < terrain.spec.waterLevel + 0.06) continue;
       const key = Math.floor((x + half) / CHUNK) + Math.floor((z + half) / CHUNK) * cells;
@@ -129,7 +131,7 @@ function grassMaterial(spec: GrassSpec, reach: number): THREE.Material {
     world: /* glsl */ `
       float hp = healthAt(aPlace.xz);
       float t = position.y;
-      float away = distance(aPlace.xz, cameraPosition.xz);
+      float away = distance(aPlace.xz, uEye.xy);
       float cover = smoothstep(-0.04, 0.04, mix(uShape.z, 1.0, hp) - aExtra.y);
       float tall = aExtra.x * position.z * mix(uShape.y, 1.0, hp) * cover * (1.0 - smoothstep(uShape.w * 0.72, uShape.w, away));
       float a1 = aPlace.w + aBlade.z;
@@ -141,7 +143,7 @@ function grassMaterial(spec: GrassSpec, reach: number): THREE.Material {
       float press = smoothstep(0.75, 0.1, length(fromPlayer)) * smoothstep(1.2, 0.2, abs(aPlace.y - uPlayer.y));
       lean += normalize(fromPlayer + 0.001) * press * 1.7;
       float bend = t * t;
-      float wide = uShape.x * (1.0 + away * 0.03);
+      float wide = uShape.x * (1.0 + away * 0.03) * uEye.z;
       wPos.xyz = vec3(aPlace.x + rootOff.x, aPlace.y - 0.02, aPlace.z + rootOff.y);
       wPos.xz += face * position.x * wide * step(0.02, tall) + lean * bend * tall * 0.72;
       wPos.y += tall * t * (1.0 - 0.32 * bend * min(1.0, dot(lean, lean))) * (1.0 - press * 0.55);

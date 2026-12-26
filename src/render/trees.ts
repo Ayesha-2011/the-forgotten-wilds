@@ -42,7 +42,7 @@ export const TREES = {
   },
   birch: {
     leaf: 'birch', bark: 'birch', height: 11, radius: 0.2, children: [13, 5, 0], angle: [0.75, 0.7, 0.5], ratio: [0.36, 0.5, 0.4], gnarl: 0.12, lift: 0.02, clear: 0.36,
-    leafSize: 1.15, leavesPerTwig: 6, flare: 0.7, roots: 3, lean: 0.05, tint: ['#7c8c48', '#adaa5c'], stress: { tint: '#c2a24a', loss: 0.4 },
+    leafSize: 1.15, leavesPerTwig: 6, flare: 0.7, roots: 3, lean: 0.05, tint: ['#587040', '#7f8f58'], stress: { tint: '#b79a4c', loss: 0.5 },
   },
   alder: {
     leaf: 'alder', bark: 'bark', height: 8.4, radius: 0.26, children: [11, 5, 0], angle: [0.95, 0.75, 0.5], ratio: [0.42, 0.5, 0.4], gnarl: 0.2, lift: 0.03, clear: 0.25,
@@ -244,7 +244,7 @@ const SWAY = /* glsl */ `
   wPos.xz += bendBy * aSway * SWAYK;
 `;
 
-export function woodMaterial(surfaces: SurfaceSet, layer: 'bark' | 'birch', color: THREE.ColorRepresentation = '#ffffff'): THREE.MeshStandardMaterial {
+export function woodMaterial(surfaces: SurfaceSet, layer: 'bark' | 'birch', color: THREE.ColorRepresentation = '#ffffff', moss = layer === 'birch' ? 0.35 : 0.85): THREE.MeshStandardMaterial {
   return wild(new THREE.MeshStandardMaterial({ color, roughness: 1, metalness: 0 }), {
     uniforms: surfaceUniforms(surfaces),
     vertexHead: 'attribute float aSway; varying vec2 vBark; varying float vBase;',
@@ -256,7 +256,7 @@ export function woodMaterial(surfaces: SurfaceSet, layer: 'bark' | 'birch', colo
       diffuseColor.rgb *= bark.rgb * (0.55 + 0.6 * barkN.a) * mix(0.62, 1.0, smoothstep(0.0, 1.1, vBase));
       vec3 mossC = surfColor(vWild.xz * 0.5 + vWild.y * 0.3, ${layerIndex('moss')}.0).rgb;`,
     normal: `vec3 wnB = inverseTransformDirection(normal, viewMatrix);
-      float mossy = smoothstep(0.1, 0.75, wnB.y * 0.6 + wnB.x * -0.35 + wNoise(vWild.xz * 2.0 + vWild.y * 1.6) * 0.75 - 0.25) * smoothstep(3.4, 0.2, vBase) * ${layer === 'birch' ? '0.35' : '0.85'};
+      float mossy = smoothstep(0.1, 0.75, wnB.y * 0.6 + wnB.x * -0.35 + wNoise(vWild.xz * 2.0 + vWild.y * 1.6) * 0.75 - 0.25) * smoothstep(3.4, 0.2, vBase) * ${moss.toFixed(2)};
       diffuseColor.rgb = mix(diffuseColor.rgb, mossC * 1.25, mossy);
       normal = bumpUv(-vViewPosition, normal, vBark, vec3(barkN.xy * 1.25, barkN.z));`,
   });

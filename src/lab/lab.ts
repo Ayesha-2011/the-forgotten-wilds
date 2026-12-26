@@ -101,6 +101,7 @@ export class Lab {
     this.stopPanel = null;
     this.tip.hidden = true;
     this.s.audio.play(station === 'desk' ? 'close' : station === 'microscope' ? 'glass' : 'open');
+    if (station === 'board') this.decision.refresh();
     this.panel.className = `lab-panel at-${station}`;
     this.panel.replaceChildren(...this.content(station));
     this.drawBar();

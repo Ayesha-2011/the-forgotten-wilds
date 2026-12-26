@@ -32,6 +32,11 @@ export class DecisionBoard {
     return this.started;
   }
 
+  /** The introduction mentions the analysis, which may have been run since. */
+  refresh(): void {
+    if (!this.started) this.intro();
+  }
+
   private intro(): void {
     const { active } = this;
     const limit = DIFFICULTY[active.difficulty].seconds;

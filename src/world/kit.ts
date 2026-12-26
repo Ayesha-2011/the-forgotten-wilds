@@ -3,7 +3,7 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { wild } from '../render/shared';
 
 /** Small workshop for building objects from turned, bent and boxed parts. */
-export type Finish = 'plain' | 'wood' | 'paint' | 'metal' | 'soil' | 'cloth' | 'stone';
+export type Finish = 'plain' | 'plaster' | 'wood' | 'paint' | 'metal' | 'soil' | 'cloth' | 'stone';
 
 export interface MatOptions {
   rough?: number;
@@ -19,6 +19,7 @@ export interface MatOptions {
 
 const DETAIL: Record<Finish, string> = {
   plain: '',
+  plaster: `float p1 = wFbm(vObj.xy * 1.6 + vObj.zx * 1.3); float p2 = wFbm(vObj.xy * 9.0 + vObj.zz * 7.0); float p3 = wNoise(vObj.xy * 90.0 + vObj.zz * 70.0); diffuseColor.rgb *= 0.84 + 0.22 * p1 + 0.08 * p2 + 0.05 * p3;`,
   wood: `float g1 = wNoise(vec2(vObj.x * 9.0 + vObj.z * 9.0, vObj.y * 1.1) * vec2(4.0, 1.0)); float g2 = wNoise(vec2((vObj.x + vObj.z) * 120.0, vObj.y * 5.0)); float g3 = wNoise(vec2((vObj.x - vObj.z) * 30.0, vObj.y * 0.8)); diffuseColor.rgb *= 0.62 + 0.38 * g1 + 0.2 * g2; diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.55, 0.52, 0.5), smoothstep(0.7, 0.86, g3));`,
   paint: `float w1 = wFbm(vObj.xy * 7.0 + vObj.zx * 5.0); diffuseColor.rgb *= 0.88 + 0.2 * w1; float chip = smoothstep(0.74, 0.8, wFbm(vObj.xy * 22.0 + vObj.zz * 17.0)); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.2, 0.16, 0.12), chip * 0.6);`,
   metal: `float m1 = wNoise(vObj.xy * vec2(60.0, 4.0) + vObj.zz * 40.0); diffuseColor.rgb *= 0.86 + 0.22 * m1;`,

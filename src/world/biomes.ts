@@ -75,12 +75,6 @@ const grovePaths: PathDef[] = [
   smoothPath([[-4, 9], [-9, 5], [-14, 4.5], [-19, 2]], 1.2),
   smoothPath([[46, 16], [32, 9], [22, 0], [14, -7], [8, -15], [6, -26], [10, -44]], 2.7),
 ];
-const ruts = (x: number, z: number) => {
-  const d = pathDistance([grovePaths[2]], x, z) + 1.35;
-  const near = smoothstep(15, 5, Math.hypot(x - 14, z + 7));
-  return -0.2 * near * Math.exp(-(((d - 0.78) / 0.24) ** 2));
-};
-
 const woodland: BiomeSpec = {
   id: 'woodland',
   terrain: {
@@ -93,7 +87,7 @@ const woodland: BiomeSpec = {
       const bank = smoothstep(1.6, 9, d);
       const base = n.fbm(x * 0.03, z * 0.03, 3) * 0.95 + n.fbm(x * 0.13, z * 0.13, 3) * 0.2 + 0.55;
       const ground = lerp(-0.18, base, bank) + hills(x, z, n, 46, 104, 17) * smoothstep(3, 30, d);
-      return ground - 1.15 * Math.exp(-((d / 2.5) ** 2)) + ruts(x, z);
+      return ground - 1.15 * Math.exp(-((d / 2.5) ** 2));
     },
     over: (x, z, n) => smoothstep(-0.35, 0.5, n.fbm(x * 0.06 + 9, z * 0.06, 3) + smoothstep(14, 3, Math.abs(x - stream(z))) * 0.6),
     tint: '#f2f4dc',
@@ -203,7 +197,7 @@ const valley: BiomeSpec = {
       const d = Math.abs(x - brook(z));
       const side = smoothstep(20, 62, Math.abs(x + 2)) * 17 * (0.8 + 0.4 * n.n2(z * 0.02, x * 0.01)) * smoothstep(3, 22, d);
       const floor = n.fbm(x * 0.035, z * 0.035, 3) * 1.1 + n.fbm(x * 0.14, z * 0.14, 3) * 0.24 + 0.35;
-      const pit = -0.85 * smoothstep(1.5, 0.75, Math.hypot((x - 8) * 0.8, z + 17));
+      const pit = -0.85 * smoothstep(2.15, 1.5, Math.hypot(x - 8, z + 17));
       const back = smoothstep(46, 110, Math.abs(z)) * 11 * (0.7 + 0.5 * n.n2(x * 0.02, z * 0.02)) * smoothstep(3, 26, d);
       return lerp(-0.35, floor, smoothstep(1.6, 8, d)) + side + back - 1.25 * Math.exp(-((d / 2.2) ** 2)) + pit;
     },

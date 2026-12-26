@@ -158,6 +158,7 @@ export class Terrain {
         float steep = smoothstep(0.74, 0.55, gN.y + edge * 0.1);
         float wet = smoothstep(0.25, 0.75, ctl.b + edge * 0.3);
         float path = smoothstep(0.3, 0.7, ctl.r + edge * 0.55);
+        path *= 1.0 - uRegrow * smoothstep(0.35, 0.95, hp) * (1.0 - smoothstep(uAffect.z * 0.7, uAffect.z * 1.05, distance(vWild.xz, uAffect.xy)));
         float over = smoothstep(0.3, 0.7, ctl.g + edge * 0.7) * mix(0.18, 1.0, hp);
         float bare = (1.0 - hp) * smoothstep(0.42, 0.7, wNoise(vWild.xz * 0.35) + edge * 0.4) * 0.85;
         gColor = vec4(0.0); gNormal = vec3(0.0); gAo = 0.0;
@@ -182,6 +183,43 @@ export class Terrain {
         outgoingLight += vec3(0.55, 0.85, 0.62) * uPulse.w * (smoothstep(0.55, 0.0, ring) * 0.5 + smoothstep(5.0, 0.0, ring) * step(distance(vWild.xz, uPulse.xy), uPulse.z) * 0.1);`,
     });
   }
+}
+
+/** The same ground as the terrain, for pieces modelled in finer detail. Vertex colours darken wet or worn parts. */
+export function groundMaterial(surfaces: SurfaceSet, layer: SurfaceLayer, tint: THREE.ColorRepresentation): THREE.MeshStandardMaterial {
+  const L = `${layerIndex(layer)}.0`;
+  return wild(new THREE.MeshStandardMaterial({ color: tint, roughness: 1, vertexColors: true }), {
+    uniforms: surfaceUniforms(surfaces),
+    fragmentHead: SURFACE_GLSL,
+    color: `vec2 guv = vWild.xz * 0.3; vec4 gc = surfColor(guv, ${L}); vec4 gn = surfNormal(guv, ${L});
+      diffuseColor.rgb *= gc.rgb * (0.78 + 0.44 * wFbm(vWild.xz * 0.045)) * (0.45 + 0.65 * gn.a);`,
+    roughness: 'roughnessFactor = mix(0.42, gc.a, smoothstep(0.3, 0.75, vColor.g));',
+    normal: `vec3 wnG = inverseTransformDirection(normal, viewMatrix);
+      normal = normalize((viewMatrix * vec4(normalize(wnG + vec3(gn.x, 0.0, gn.y) * 0.8), 0.0)).xyz);`,
+  });
+}
+
+/** Cut soil. Vertex colours carry the layers, and level parts take on the turf that grows there. */
+export function earthMaterial(surfaces: SurfaceSet, turf: SurfaceLayer): THREE.MeshStandardMaterial {
+  const P = `${layerIndex('path')}.0`, T = `${layerIndex(turf)}.0`;
+  return wild(new THREE.MeshStandardMaterial({ roughness: 1, vertexColors: true, side: THREE.DoubleSide }), {
+    uniforms: surfaceUniforms(surfaces),
+    vertexHead: 'varying vec3 vObj;',
+    vertex: 'vObj = position;',
+    fragmentHead: `${SURFACE_GLSL}\nvarying vec3 vObj;`,
+    color: `vec3 wnE = inverseTransformDirection(normalize(vNormal), viewMatrix);
+      float level = smoothstep(0.55, 0.85, abs(wnE.y)) * step(vColor.r * 1.02, vColor.g);
+      vec2 eUv = vec2(vObj.x + vObj.z * 0.8, vObj.y * 1.15) * 0.85;
+      vec4 eC = surfColor(eUv, ${P}), eN = surfNormal(eUv, ${P});
+      vec4 tC = surfColor(vWild.xz * 0.3, ${T}), tN = surfNormal(vWild.xz * 0.3, ${T});
+      float crumbs = wNoise(eUv * 55.0) * 0.5 + wNoise(eUv * 130.0) * 0.5;
+      vec3 cut = vColor.rgb * (0.42 + 1.05 * dot(eC.rgb, vec3(0.4, 0.4, 0.2))) * (0.62 + 0.4 * eN.a) * (0.72 + 0.5 * crumbs);
+      diffuseColor.rgb = mix(cut, tC.rgb * (0.45 + 0.65 * tN.a), level);`,
+    normal: `vec3 wnF = inverseTransformDirection(normal, viewMatrix);
+      vec3 sideways = normalize(cross(vec3(0.0, 1.0, 0.0), wnF) + 1e-4);
+      wnF = normalize(wnF + mix(sideways * eN.x + vec3(0.0, eN.y, 0.0), vec3(tN.x, 0.0, tN.y), level) * 0.85 + (crumbs - 0.5) * 0.3 * (1.0 - level));
+      normal = normalize((viewMatrix * vec4(wnF, 0.0)).xyz);`,
+  });
 }
 
 function segment(px: number, pz: number, a: [number, number], b: [number, number]): number {

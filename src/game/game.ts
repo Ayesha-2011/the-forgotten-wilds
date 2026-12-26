@@ -110,7 +110,10 @@ export class Game {
   }
 
   private async load(def: InvestigationDef, title: string = def.name): Promise<World> {
-    if (this.world?.def.id === def.id) return this.world;
+    if (this.world?.def.id === def.id) {
+      this.world.overview(false);
+      return this.world;
+    }
     const fill = h('i');
     const label = h('p', null, 'Starting');
     this.s.ui.show(h('div', { class: 'loading', role: 'status' }, h('h1', null, title), h('div', { class: 'load-bar' }, fill), label));

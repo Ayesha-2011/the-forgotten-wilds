@@ -13,6 +13,8 @@ export const G = {
   uFogSun: { value: new THREE.Color(1, 0.86, 0.6) },
   uFog: { value: new THREE.Vector4(0.012, 0, 0.08, 1) }, // density, base height, height falloff, max
   uPulse: { value: new THREE.Vector4(0, 0, -1, 0) }, // survey pulse x, z, radius, strength
+  uEye: { value: new THREE.Vector3(0, 0, 1) }, // x, z that plant detail is measured from, and extra blade width
+  uRegrow: { value: 0 }, // how far plants reclaim closed paths inside the affected area
 };
 
 export type SharedUniforms = typeof G;
@@ -29,6 +31,8 @@ uniform vec3 uFogColor;
 uniform vec3 uFogSun;
 uniform vec4 uFog;
 uniform vec4 uPulse;
+uniform vec3 uEye;
+uniform float uRegrow;
 
 float wHash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float wNoise(vec2 p) {
