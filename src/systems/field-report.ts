@@ -32,8 +32,8 @@ export function buildReport(record: InvestigationRecord): FieldReport {
     code: `${def.code}/${String(record.attempts).padStart(2, '0')}`,
     title: def.name,
     date: new Date(record.completedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }),
-    summary: `${def.problem} ${collected.length} pieces of evidence were recorded on site and compared in the laboratory.`,
-    problem: def.objective,
+    summary: `${def.name}, ${def.environment.toLowerCase()}. The task: ${def.objective.charAt(0).toLowerCase()}${def.objective.slice(1)} ${collected.length} pieces of evidence were recorded on site and compared in the laboratory.`,
+    problem: def.problem,
     evidence: collected.map((e) => ({ tag: e.tag, name: e.name, note: e.labNote, cited: record.decision.citedIds.includes(e.id) })),
     findings: a ? { text: a.explanation, source: a.source === 'live' && a.model ? `${SOURCE_LABEL.live.name} (${a.model})` : SOURCE_LABEL[a.source].name } : { text: 'No analysis was run before the decision was made.', source: 'None' },
     leafNotes: (a?.leaves ?? []).map((l) => {

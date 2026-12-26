@@ -3,11 +3,12 @@ import { renderLeaf } from '../analysis/leaf';
 import { smoothstep } from '../core/noise';
 import { Rng } from '../core/rng';
 import type { EvidenceDef } from '../data/types';
-import { fernGeometry, flowerGeometry, plantMaterial, reedGeometry, rockGeometry, rockMaterial, scatterMesh, type Place } from '../render/cover';
+import { fernGeometry, flowerGeometry, plantMaterial, rockGeometry, rockMaterial, scatterMesh, type Place } from '../render/cover';
 import type { SurfaceSet } from '../render/surfaces';
+import { G } from '../render/shared';
 import { earthMaterial, groundMaterial, type Terrain } from '../render/terrain';
 import { growTree, leafMaterial, TREES, woodMaterial, type TreeSpec } from '../render/trees';
-import { bankGeometry, pitGeometry, rootGeometry } from './earth';
+import { bankGeometry, basinGeometry, pitGeometry, rootGeometry } from './earth';
 import { Kit, printed } from './kit';
 
 export interface Prop {
@@ -20,6 +21,8 @@ export interface Prop {
   eye: [number, number, number];
   /** True when the prop places its own parts at world height. */
   free?: boolean;
+  /** Radius kept free of grass. */
+  bare?: number;
   /** Damage that sinks out of sight as the site recovers. */
   heals?: boolean;
   update?: (dt: number, time: number) => void;
@@ -74,6 +77,22 @@ function sapling(kind: 'willow' | 'oak', seed: number, tag: string): Builder {
     g.add(k.box(0.04, 1.3, 0.04, stake, [0.2, 0.55, 0.06], [0, 0, 0.05]), k.box(0.11, 0.07, 0.008, k.mat('#e8e2d0', { rough: 0.6 }), [0.2, 1.12, 0.09]));
     return { object: g, colliders: [{ x: 0, z: 0, r: 0.22 }], look: [0, 1.25, 0], eye: [0.85, 1.5, 1.35] };
   };
+}
+
+/** The sample's own leaf as a cut-out, so the plant matches what is collected. */
+function leafPicture(k: Kit, e: EvidenceDef, tint = '#dfe6c8'): THREE.MeshStandardMaterial {
+  const n = 192;
+  const picture = new THREE.DataTexture(renderLeaf(e.leaf!, n), n, n);
+  picture.colorSpace = THREE.SRGBColorSpace;
+  picture.flipY = true;
+  picture.magFilter = THREE.LinearFilter;
+  picture.minFilter = THREE.LinearMipmapLinearFilter;
+  picture.generateMipmaps = true;
+  picture.anisotropy = 8;
+  picture.needsUpdate = true;
+  const m = k.mat(tint, { map: picture, rough: 0.7, double: true });
+  m.alphaTest = 0.5;
+  return m;
 }
 
 const quadratFrame = (k: Kit, size: number, y: number) => {
@@ -407,17 +426,7 @@ const BUILD: Record<string, Builder> = {
     const g = new THREE.Group();
     const rng = new Rng(12);
     // Cut again and again, the plant keeps its leaves pressed flat to the ground.
-    const px = 192;
-    const picture = new THREE.DataTexture(renderLeaf(e.leaf!, px), px, px);
-    picture.colorSpace = THREE.SRGBColorSpace;
-    picture.flipY = true;
-    picture.magFilter = THREE.LinearFilter;
-    picture.minFilter = THREE.LinearMipmapLinearFilter;
-    picture.generateMipmaps = true;
-    picture.anisotropy = 8;
-    picture.needsUpdate = true;
-    const green = k.mat('#dfe6c8', { map: picture, rough: 0.7, double: true });
-    green.alphaTest = 0.5;
+    const green = leafPicture(k, e);
     for (let i = 0; i < 12; i++) {
       const len = (i > 7 ? 0.17 : 0.27) * rng.range(0.85, 1.15);
       const leaf = new THREE.PlaneGeometry(len, len, 6, 14).translate(0, len * 0.46, 0).rotateX(-Math.PI / 2);
@@ -612,48 +621,134 @@ const BUILD: Record<string, Builder> = {
     return { object: g, look: [-0.05, level + 0.55, -0.35], eye: [0.35, level + 1.85, 0.95] };
   },
 
-  pondweed(_e, _c, k) {
+  pondweed(e, _c, k) {
     const g = new THREE.Group();
     const wood = k.mat(WOOD, { finish: 'wood' });
     const steel = k.mat('#6f7a76', { metal: 0.7, rough: 0.5 });
     g.add(k.cyl(0.016, 0.016, 1.9, wood, [0.5, 0.08, 0.1], [Math.PI / 2, 0, 0.7], 12), k.box(0.42, 0.03, 0.04, steel, [-0.15, 0.08, -0.6], [0, 0.85, 0]));
     for (let i = 0; i < 9; i++) g.add(k.cyl(0.005, 0.003, 0.14, steel, [-0.15 + (i - 4) * 0.03, 0.02, -0.6 + (i - 4) * -0.034], [0.3, 0, 0], 6));
     const rng = new Rng(29);
-    const shape = new THREE.Shape();
-    shape.moveTo(0, 0);
-    shape.bezierCurveTo(0.03, 0.03, 0.028, 0.1, 0, 0.15);
-    shape.bezierCurveTo(-0.028, 0.1, -0.03, 0.03, 0, 0);
-    const leaf = new THREE.ShapeGeometry(shape, 10);
-    const tones = ['#5c6b2d', '#76803a', '#4c5a2a', '#8a8d47'];
-    for (let i = 0; i < 90; i++) {
-      const a = rng.range(0, 6.28), r = Math.sqrt(rng.next()) * 0.34;
-      g.add(k.mesh(leaf, k.mat(tones[i % 4], { double: true, rough: 0.25 }), [-0.25 + Math.cos(a) * r, 0.03 + (0.34 - r) * 0.3 * rng.next(), -0.45 + Math.sin(a) * r], [-Math.PI / 2 + rng.gauss() * 0.35, rng.gauss() * 0.3, rng.range(0, 6.28)]));
+    const filmed = leafPicture(k, e, '#e2dcc0');
+    for (let i = 0; i < 64; i++) {
+      const a = rng.range(0, 6.28), r = Math.sqrt(rng.next()) * 0.34, len = rng.range(0.13, 0.2);
+      const leaf = new THREE.PlaneGeometry(len, len, 4, 8);
+      const p = leaf.attributes.position;
+      for (let v = 0; v < p.count; v++) p.setZ(v, Math.sin((p.getY(v) / len + 0.5) * Math.PI) * 0.02 - Math.abs(p.getX(v)) * 0.25);
+      leaf.computeVertexNormals();
+      g.add(k.mesh(leaf, filmed, [-0.25 + Math.cos(a) * r, 0.045 + (0.34 - r) * 0.32 * rng.next(), -0.45 + Math.sin(a) * r], [-Math.PI / 2 + rng.gauss() * 0.3, rng.gauss() * 0.28, rng.range(0, 6.28)]));
     }
     for (let i = 0; i < 12; i++) g.add(k.tube([[-0.3 + rng.gauss() * 0.1, 0.05, -0.4], [-0.2 + rng.gauss() * 0.2, 0.09, -0.2 + rng.gauss() * 0.1], [rng.gauss() * 0.24, 0.03, -0.1 + rng.gauss() * 0.2]], 0.005, k.mat('#6d6a34', { rough: 0.3 }), 20, 6));
-    return { object: g, look: [-0.22, 0.08, -0.42], eye: [0.35, 1.05, 0.75] };
+    return { object: g, look: [-0.22, 0.05, -0.4], eye: [0.18, 0.85, 0.42] };
   },
 
-  'inflow-ditch'(_e, c, k) {
+  'inflow-ditch'(e, c, k) {
     const g = new THREE.Group();
     const concrete = k.mat('#aaa595', { finish: 'stone', rough: 0.95, double: true });
-    const level = (c.terrain.spec.waterLevel ?? 0) - c.terrain.height(..._e.position);
-    g.add(k.mesh(new THREE.CylinderGeometry(0.42, 0.42, 1.6, 40, 1, true), concrete, [0, level + 0.42, -1.5], [Math.PI / 2, 0, 0]), k.mesh(new THREE.CylinderGeometry(0.34, 0.34, 1.58, 40, 1, true), k.mat('#4d4a3f', { double: true, rough: 1 }), [0, level + 0.42, -1.5], [Math.PI / 2, 0, 0]), k.mesh(new THREE.RingGeometry(0.34, 0.42, 40), concrete, [0, level + 0.42, -0.7]));
-    for (const s of [-1, 1]) g.add(k.box(0.9, 1.15, 0.22, concrete, [s * 0.85, level + 0.35, -0.95], [0, s * -0.35, 0], 0.03));
-    g.add(k.box(1.1, 0.24, 0.24, concrete, [0, level + 0.98, -0.95], undefined, 0.03));
-    const flow = k.mat('#7d8c33', { rough: 0.08, metal: 0.1 });
-    const spout = new THREE.PlaneGeometry(0.5, 1.3, 12, 24);
-    const p = spout.attributes.position;
-    for (let i = 0; i < p.count; i++) {
-      const t = p.getY(i) / 1.3 + 0.5, x = p.getX(i);
-      p.setXYZ(i, x * (0.8 + t * 0.8), level + 0.24 - Math.max(0, t - 0.35) ** 2 * 0.75 + x * x * 0.6 + Math.sin(i * 1.7) * 0.006, -1.3 + t * 1.5);
+    const level = (c.terrain.spec.waterLevel ?? 0) - c.terrain.height(...e.position);
+    g.add(k.mesh(new THREE.CylinderGeometry(0.42, 0.42, 1.6, 40, 1, true), concrete, [0, level + 0.16, -1.5], [Math.PI / 2, 0, 0]), k.mesh(new THREE.CylinderGeometry(0.34, 0.34, 1.58, 40, 1, true), k.mat('#4d4a3f', { double: true, rough: 1 }), [0, level + 0.16, -1.5], [Math.PI / 2, 0, 0]), k.mesh(new THREE.RingGeometry(0.34, 0.42, 40), concrete, [0, level + 0.16, -0.7]));
+    for (const s of [-1, 1]) g.add(k.box(1.0, 1.3, 0.22, concrete, [s * 0.85, level + 0.02, -0.95], [0, s * -0.35, 0], 0.03));
+    g.add(k.box(1.1, 0.24, 0.24, concrete, [0, level + 0.7, -0.95], undefined, 0.03));
+    // Brown field water slides out of the pipe and fans into the ditch.
+    const streaks = printed(256, 512, (p, w, h) => {
+      const rng = new Rng(17);
+      p.clearRect(0, 0, w, h);
+      for (let i = 0; i < 420; i++) {
+        const x = rng.range(0, w), y = rng.range(-60, h), len = rng.range(60, 260);
+        p.strokeStyle = `rgba(${rng.next() < 0.4 ? '150,122,82' : '72,52,30'},${rng.range(0.03, 0.15)})`;
+        p.lineWidth = rng.range(0.6, 9);
+        for (const off of [0, -h]) {
+          p.beginPath();
+          p.moveTo(x, y + off);
+          p.bezierCurveTo(x + rng.gauss() * 8, y + off + len * 0.3, x + rng.gauss() * 8, y + off + len * 0.6, x, y + off + len);
+          p.stroke();
+        }
+      }
+    });
+    streaks.wrapT = THREE.RepeatWrapping;
+    const NX = 24, NZ = 90;
+    const run = (rise: number): THREE.PlaneGeometry => {
+      const strip = new THREE.PlaneGeometry(1, 1, NX, NZ);
+      const p = strip.attributes.position;
+      for (let i = 0; i < p.count; i++) {
+        const t = 0.5 - p.getY(i), x = p.getX(i), z = -1.35 + t * 8.2;
+        const out = Math.max(0, z + 0.7);
+        const width = 0.56 + 1.7 * smoothstep(0, 3.4, out);
+        const fall = 0.07 * (1 - smoothstep(0, 0.5, out));
+        p.setXYZ(i, x * width + Math.sin(z * 1.1) * 0.1 * smoothstep(0, 2, out), level + 0.014 + fall + (fall > 0.01 ? x * x * 0.3 * (1 - out) : 0) + rise + Math.sin(z * 21 + x * 9) * 0.004 * (1 - t), z);
+      }
+      strip.computeVertexNormals();
+      return strip;
+    };
+    const fade = printed(64, 256, (p, w, h) => {
+      const d = p.createLinearGradient(0, 0, 0, h);
+      d.addColorStop(0, '#fff');
+      d.addColorStop(0.5, '#bbb');
+      d.addColorStop(1, '#000');
+      p.fillStyle = d;
+      p.fillRect(0, 0, w, h);
+      const e = p.createLinearGradient(0, 0, w, 0);
+      e.addColorStop(0, 'rgba(0,0,0,.9)');
+      e.addColorStop(0.25, 'rgba(0,0,0,0)');
+      e.addColorStop(0.75, 'rgba(0,0,0,0)');
+      e.addColorStop(1, 'rgba(0,0,0,.9)');
+      p.fillStyle = e;
+      p.fillRect(0, h * 0.1, w, h);
+    });
+    fade.colorSpace = THREE.NoColorSpace;
+    const mud = k.mat('#5f4a2f', { rough: 0.09, opacity: 0.94, double: true });
+    mud.alphaMap = fade;
+    mud.depthWrite = false;
+    const foam = k.mat('#ffffff', { map: streaks, rough: 0.2, opacity: 0.9 });
+    foam.alphaMap = fade;
+    foam.depthWrite = false;
+    const under = k.mesh(run(0), mud), over = k.mesh(run(0.006), foam);
+    under.renderOrder = 21;
+    over.renderOrder = 22;
+    under.userData.flat = over.userData.flat = true;
+    g.add(under, over);
+    // What is left of the reed belt: rows of cut stumps on both banks.
+    const rng = new Rng(9);
+    const cos = Math.cos(e.turn ?? 0), sin = Math.sin(e.turn ?? 0);
+    const ground = (x: number, z: number) => c.terrain.height(e.position[0] + x * cos + z * sin, e.position[1] - x * sin + z * cos) - c.terrain.height(...e.position);
+    const stumps: Place[] = [];
+    for (let i = 0; i < 520; i++) {
+      const side = i % 2 ? 1 : -1, clump = Math.floor(rng.next() * 9);
+      const x = side * (1.05 + rng.next() * 0.75) + rng.gauss() * 0.06, z = -0.4 + clump * 0.75 + rng.gauss() * 0.2;
+      const y = ground(x, z);
+      if (y < level - 0.18) continue;
+      stumps.push({ x, z, y: y - 0.02, turn: rng.range(0, 6.28), tilt: rng.gauss() * 0.12, scale: rng.range(0.7, 1.35) });
     }
-    spout.computeVertexNormals();
-    g.add(k.mesh(spout, k.mat('#7d8c33', { rough: 0.1, double: true })));
-    const pool = k.mesh(new THREE.CircleGeometry(1.25, 48), flow, [0, level + 0.012, 0.7], [-Math.PI / 2, 0, 0]);
-    g.add(pool);
-    const m = plantMaterial({ persist: 1 });
-    g.add(scatterMesh(reedGeometry(4, false), m.material, m.depth, [{ x: -1.5, y: 0, z: 0.1, scale: 0.75, turn: 1 }, { x: 1.55, y: 0, z: -0.2, scale: 0.8, turn: 2 }, { x: 1.35, y: 0, z: 0.9, scale: 0.6, turn: 4 }], true));
-    return { object: g, colliders: [{ x: -0.9, z: -1, r: 0.6 }, { x: 0.9, z: -1, r: 0.6 }, { x: 0, z: -1.4, r: 0.7 }], look: [0, level + 0.35, -0.5], eye: [0.9, level + 1.7, 2.3] };
+    const stem = new THREE.CylinderGeometry(0.0085, 0.0105, 0.17, 9).translate(0, 0.085, 0);
+    const cap = new THREE.CylinderGeometry(0.0068, 0.0068, 0.004, 9).translate(0, 0.171, 0);
+    g.add(scatterMesh(stem, k.mat('#a4935c', { rough: 0.85, finish: 'wood' }), null, stumps, true), scatterMesh(cap, k.mat('#efe3b8', { rough: 0.8 }), null, stumps));
+    // Algae gathers in rafts along the quiet edges.
+    const algae = k.mat('#5a6a2a', { rough: 0.85, finish: 'soil' });
+    const rafts: THREE.Object3D[] = [];
+    for (let i = 0; i < 12; i++) {
+      const raft = new THREE.CircleGeometry(1, 46);
+      const p = raft.attributes.position;
+      for (let v = 1; v < p.count; v++) {
+        const s = 0.84 + 0.2 * c.terrain.noise.n2(p.getX(v) * 1.1 + i * 9, p.getY(v) * 1.1);
+        p.setXY(v, p.getX(v) * s, p.getY(v) * s);
+      }
+      const side = i % 2 ? 1 : -1, z = 0.7 + i * 0.52;
+      const m = k.mesh(raft, algae, [side * (0.78 + z * 0.13 + rng.next() * 0.25), level + 0.016 + i * 0.0006, z], [-Math.PI / 2, 0, rng.range(0, 6)]);
+      m.scale.set(rng.range(0.16, 0.36), rng.range(0.26, 0.55), 1);
+      m.userData.flat = true;
+      rafts.push(m);
+      g.add(m);
+    }
+    return {
+      object: g, bare: 1.1, colliders: [{ x: -0.95, z: -1, r: 0.6 }, { x: 0.95, z: -1, r: 0.6 }, { x: 0, z: -1.4, r: 0.7 }], look: [0, level + 0.12, 0.25], eye: [1.35, level + 1.75, 2.9],
+      update: (_dt, t) => {
+        streaks.offset.y = (t * 0.32) % 1;
+        // Cleaner water runs in once the site recovers.
+        const clear = 1 - 0.88 * smoothstep(0.4, 0.9, G.uHealth.value);
+        mud.opacity = 0.94 * clear;
+        foam.opacity = 0.9 * clear;
+        for (const a of rafts) a.visible = clear > 0.45;
+      },
+    };
   },
 
   'dip-tray'(_e, _c, k) {
@@ -675,24 +770,45 @@ const BUILD: Record<string, Builder> = {
     return { object: g, look: [0, 0.07, 0], eye: [0.15, 0.95, 0.8] };
   },
 
-  spring(_e, c, k) {
+  spring(e, c, k) {
     const g = new THREE.Group();
-    const stone = rockMaterial(c.surfaces, 0.9);
+    const [px, pz] = e.position;
+    const { geometry, lip, floor } = basinGeometry(c.terrain, px, pz);
+    const level = lip - 0.09;
     const rng = new Rng(51);
-    for (let i = 0; i < 13; i++) {
-      const a = (i / 13) * 6.283, r = 0.72 + rng.range(-0.06, 0.1);
-      const m = k.mesh(rockGeometry(i + 80, 4), stone, [Math.cos(a) * r, 0.02, Math.sin(a) * r], [0, rng.range(0, 6), 0]);
-      m.scale.setScalar(rng.range(0.16, 0.28));
+    g.add(k.mesh(geometry, earthMaterial(c.surfaces, 'path')));
+    // Clean gravel on the bottom, every stone in view.
+    const tones = ['#d9cfb6', '#a99c85', '#8c8f88', '#c2a37b', '#ece6d6'];
+    tones.forEach((tone, v) => {
+      const list: Place[] = Array.from({ length: 95 }, () => {
+        const a = rng.range(0, 6.283), r = Math.sqrt(rng.next()) * 1.02;
+        return { x: Math.cos(a) * r, z: Math.sin(a) * r, y: floor(r), turn: rng.range(0, 6.28), tilt: rng.gauss() * 0.3, scale: rng.range(0.022, 0.062) * (rng.next() < 0.1 ? 1.6 : 1) };
+      });
+      const pebble = rockGeometry(v + 200, 3, 0.35).scale(1.15, 0.62, 0.95);
+      g.add(scatterMesh(pebble, k.mat(tone, { finish: 'stone', rough: 0.7 }), null, list, true));
+    });
+    const stone = rockMaterial(c.surfaces, 0.55);
+    for (let i = 0; i < 15; i++) {
+      const a = (i / 15) * 6.283 + rng.gauss() * 0.05, r = 1.1 + rng.range(-0.05, 0.12);
+      const m = k.mesh(rockGeometry(i + 80, 5), stone, [Math.cos(a) * r, lip - 0.03, Math.sin(a) * r], [0, rng.range(0, 6), 0]);
+      const size = rng.range(0.16, 0.3);
+      m.scale.set(size * 1.15, size * 0.72, size);
       g.add(m);
     }
-    const water = k.mat('#9fc4c2', { rough: 0.03, metal: 0.05, opacity: 0.6 });
-    const surface = k.mesh(new THREE.CircleGeometry(0.72, 48, 0, 6.283), water, [0, 0.07, 0], [-Math.PI / 2, 0, 0]);
-    g.add(k.mesh(new THREE.CircleGeometry(0.72, 48), k.mat('#c9bd9c', { finish: 'soil' }), [0, 0.02, 0], [-Math.PI / 2, 0, 0]), surface);
-    const rings = Array.from({ length: 3 }, () => k.mesh(new THREE.RingGeometry(0.94, 1, 48), k.mat('#f3faf6', { opacity: 0.3, rough: 0.1 }), [0.1, 0.075, -0.05], [-Math.PI / 2, 0, 0]));
+    const water = k.mat('#7fb5ad', { rough: 0.02, metal: 0, opacity: 0.26 });
+    water.depthWrite = false;
+    const surface = k.mesh(new THREE.CircleGeometry(1.06, 64), water, [0, level, 0], [-Math.PI / 2, 0, 0]);
+    surface.renderOrder = 21;
+    surface.userData.flat = true;
+    g.add(surface);
+    const line = k.mat('#ffffff', { opacity: 0.2, rough: 0.1 });
+    line.depthWrite = false;
+    const rings = Array.from({ length: 3 }, () => k.mesh(new THREE.RingGeometry(0.985, 1, 64), line, [0.12, level + 0.004, -0.06], [-Math.PI / 2, 0, 0]));
+    rings.forEach((r) => { r.renderOrder = 22; r.userData.flat = true; });
     g.add(...rings);
     return {
-      object: g, colliders: [{ x: 0, z: 0, r: 0.8 }], look: [0, 0.08, 0], eye: [0.4, 1.15, 1.35],
-      update: (_dt, t) => rings.forEach((r, i) => { const s = (t * 0.35 + i / 3) % 1; r.scale.setScalar(0.05 + s * 0.55); r.visible = s < 0.95; }),
+      object: g, bare: 1.25, colliders: [{ x: 0, z: 0, r: 1.15 }], look: [0, level - 0.08, 0], eye: [0.35, level + 1.15, 1.3],
+      update: (_dt, t) => rings.forEach((r, i) => { const s = (t * 0.22 + i / 3) % 1; r.scale.setScalar(0.05 + s * 0.8); r.visible = s < 0.95; }),
     };
   },
 };

@@ -30,7 +30,7 @@ export class Grass {
   readonly group = new THREE.Group();
   private chunks: { mesh: THREE.Mesh; geometry: THREE.InstancedBufferGeometry; center: THREE.Vector3; total: number }[] = [];
 
-  constructor(terrain: Terrain, spec: GrassSpec, private readonly reach: number, amount: number, seed: number) {
+  constructor(terrain: Terrain, spec: GrassSpec, private readonly reach: number, amount: number, seed: number, bare: { x: number; z: number; r: number }[] = []) {
     const rng = new Rng(seed);
     const blade = tuft(new Rng(seed + 5));
     const material = grassMaterial(spec, reach);
@@ -45,6 +45,7 @@ export class Grass {
       if (rng.next() > spec.density(x, z) * smoothstep(56, 46, r)) continue;
       const p = terrain.pathDistance(x, z);
       if (spec.overPaths ? p > 0.6 : p < 0.25 && rng.next() > smoothstep(-0.6, 0.9, p) * 0.6) continue;
+      if (bare.some((b) => Math.hypot(b.x - x, b.z - z) < b.r)) continue;
       const y = terrain.height(x, z);
       if (terrain.spec.waterLevel !== null && y < terrain.spec.waterLevel + 0.06) continue;
       const key = Math.floor((x + half) / CHUNK) + Math.floor((z + half) / CHUNK) * cells;
@@ -78,11 +79,11 @@ export class Grass {
     }
   }
 
-  update(camera: THREE.Vector3): void {
+  update(camera: THREE.Vector3, share = 1): void {
     for (const c of this.chunks) {
       const d = Math.max(0, Math.hypot(c.center.x - camera.x, c.center.z - camera.z) - CHUNK * 0.6);
       c.mesh.visible = d < this.reach;
-      c.geometry.instanceCount = Math.ceil(c.total * (1 - 0.82 * smoothstep(8, this.reach * 0.85, d)));
+      c.geometry.instanceCount = Math.ceil(c.total * share * (1 - 0.82 * smoothstep(8, this.reach * 0.85, d)));
     }
   }
 }

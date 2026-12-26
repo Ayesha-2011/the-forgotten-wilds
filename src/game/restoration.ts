@@ -18,6 +18,7 @@ export class Restoration {
   private t = -1.1;
   private speed = 1;
   private finished = false;
+  private side = 0;
 
   constructor(private readonly s: Services, private readonly def: InvestigationDef, private readonly world: World, private readonly sim: SimResult, private readonly record: InvestigationRecord, private readonly done: () => void) {
     this.rows = def.indicators.map((i) => {
@@ -32,6 +33,7 @@ export class Restoration {
     this.show(sim.points[0], 0);
     world.health = visualHealth(sim.points[0]);
     world.onUpdate = (dt) => this.update(dt);
+    this.side = this.clearest();
     this.frame(0);
   }
 
@@ -40,10 +42,35 @@ export class Restoration {
     G.uFog.value.x *= 0.16;
   }
 
+  /** Finds the side of the site with the fewest trees in the way and no glare from the sun. */
+  private clearest(): number {
+    const { affected } = this.def;
+    const sun = G.uSunDir.value;
+    let best = 0.72, least = Infinity;
+    for (let i = 0; i < 24; i++) {
+      const turn = (i / 24) * Math.PI * 2;
+      const dx = Math.sin(turn), dz = Math.cos(turn);
+      let cost = Math.max(0, -(dx * sun.x + dz * sun.z)) * 1.4;
+      for (const c of this.world.colliders) {
+        if (c.r < 0.2 || c.r > 0.8) continue;
+        const x = c.x - affected.x, z = c.z - affected.z;
+        // Beyond this distance the camera looks over the crowns.
+        const along = x * dx + z * dz;
+        if (along < 3 || along > 24) continue;
+        cost += Math.max(0, 1 - Math.abs(x * dz - z * dx) / 9) * (along > 9 ? 1.3 : 0.7);
+      }
+      if (cost < least) {
+        least = cost;
+        best = turn;
+      }
+    }
+    return best;
+  }
+
   private frame(share: number): void {
     const { affected } = this.def;
     const cam = this.world.camera;
-    const turn = 0.72 + (this.s.saves.data.settings.reducedMotion ? 0 : (share - 0.5) * 0.16);
+    const turn = this.side + (this.s.saves.data.settings.reducedMotion ? 0 : (share - 0.5) * 0.16);
     const d = 47 * Math.max(1, 1.35 / cam.aspect);
     const up = 0.62;
     const y = this.world.terrain.height(affected.x, affected.z);

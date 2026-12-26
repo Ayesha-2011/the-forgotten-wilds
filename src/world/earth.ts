@@ -116,6 +116,23 @@ export function bankGeometry(n: Noise): Bank {
   return { geometry, face, height: H };
 }
 
+/** A shallow spring basin that blends into the ground around it. Returns its floor height at a distance from the middle. */
+export function basinGeometry(terrain: Terrain, px: number, pz: number): { geometry: THREE.BufferGeometry; lip: number; floor: (r: number) => number } {
+  const n = terrain.noise;
+  const here = terrain.height(px, pz);
+  const lip = terrain.height(px + 1.95, pz) - here;
+  const floor = (r: number) => 0.06 + (lip - 0.05) * smoothstep(0.28, 1.12, r) ** 1.35;
+  const SAND = rgb('#c9bb98');
+  const geometry = sheet(140, 60, (u, v) => {
+    const a = u * Math.PI * 2, r = v * 2.1;
+    const x = Math.cos(a) * r, z = Math.sin(a) * r;
+    const inside = floor(Math.min(r, 1.3)) + 0.02 * n.n2(x * 3, z * 3);
+    const y = lerp(inside, terrain.height(px + x, pz + z) - here - 0.05 * smoothstep(1.9, 2.1, r) + 0.03 * smoothstep(2.1, 1.7, r), smoothstep(1.2, 1.85, r));
+    return [new THREE.Vector3(x, y, z), blend(SAND, rgb('#a08d6c'), smoothstep(0.9, 1.3, r))];
+  });
+  return { geometry, lip, floor };
+}
+
 /** A root that tapers and twists along a list of points. */
 export function rootGeometry(points: THREE.Vector3[], radius: number, seed: number, taper = 0.86): THREE.BufferGeometry {
   const curve = new THREE.CatmullRomCurve3(points);

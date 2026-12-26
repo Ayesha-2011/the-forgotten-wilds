@@ -258,7 +258,13 @@ const wetland: BiomeSpec = {
       const isle = smoothstep(0.34, 0.62, n.n2(x * 0.055 + 20, z * 0.055)) * 0.9;
       const shore = smoothstep(37, 50, r + wobble * 7) + smoothstep(17, 27, z + wobble * 5) * 0.95;
       const land = clamp(Math.max(smoothstep(4.4, 0.3, p + wobble * 1.4), isle, shore));
-      return lerp(-1.35 + wobble * 0.35, 0.42 + wobble * 0.22 + n.fbm(x * 0.2, z * 0.2, 2) * 0.08, land) + hills(x, z, n, 58, 120, 12);
+      const ground = lerp(-1.35 + wobble * 0.35, 0.42 + wobble * 0.22 + n.fbm(x * 0.2, z * 0.2, 2) * 0.08, land) + hills(x, z, n, 58, 120, 12);
+      // The ditch that brings field water in, and the basin of the spring on the west side.
+      const t = clamp(((x - 22.6) * -0.878 + (z + 11.7) * -0.479) / 9);
+      const ditch = Math.hypot(x - 22.6 + 0.878 * 9 * t, z + 11.7 + 0.479 * 9 * t) + n.n2(x * 0.7, z * 0.7) * 0.16;
+      const spring = Math.hypot(x + 27, z - 4);
+      const cut = Math.min(ground, lerp(-0.78, 1.5, smoothstep(0.6, 2.5, ditch)));
+      return lerp(cut, 0.36, smoothstep(3.6, 2.2, spring)) - 0.62 * smoothstep(1.75, 1.2, spring);
     },
     over: (x, z, n) => smoothstep(-0.1, 0.5, n.fbm(x * 0.06, z * 0.06, 3)),
     tint: '#ecf2dc',

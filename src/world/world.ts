@@ -260,7 +260,8 @@ export class World implements View {
 
   private makeGrass(): void {
     const q = this.engine.quality;
-    this.grass = new Grass(this.terrain, this.spec.grass, q.grassReach, q.grass, this.spec.terrain.seed + 9);
+    this.grass = new Grass(this.terrain, this.spec.grass, q.grassReach, q.grass, this.spec.terrain.seed + 9,
+      this.def.evidence.map((e) => ({ x: e.position[0], z: e.position[1], r: this.props.get(e.id)?.bare ?? 0 })));
     this.scene.add(this.grass.group);
   }
 
@@ -304,14 +305,15 @@ export class World implements View {
     for (const s of spec.scatter) {
       const bloom = s.what.startsWith('flower:');
       if (!bloom && s.what !== 'fern') continue;
-      const wanted = Math.round((bloom ? 170 : 210) * this.engine.quality.cover);
+      const meadow = spec.id === 'meadow';
+      const wanted = Math.round((bloom ? (meadow ? 640 : 170) : 210) * this.engine.quality.cover);
       const list: Place[] = [];
       for (let i = 0; i < wanted * 8 && list.length < wanted; i++) {
         const a = rng.range(0, 6.283), d = Math.sqrt(rng.next()) * r * 0.94;
         const x = ax + Math.cos(a) * d, z = az + Math.sin(a) * d;
         // Flowers come back in drifts.
-        if (terrain.underwater(x, z, 0.1) || !clear(x, z, 0.9) || (bloom && terrain.noise.n2(x * 0.16 + s.count, z * 0.16) < 0.05)) continue;
-        list.push({ x, z, y: terrain.height(x, z) - 0.03, turn: rng.range(0, 6.283), scale: rng.range(s.scale[0], s.scale[1]) * 1.15 });
+        if (terrain.underwater(x, z, 0.1) || !clear(x, z, 0.9) || (bloom && terrain.noise.n2(x * 0.16 + s.count, z * 0.16) < (meadow ? -0.12 : 0.05))) continue;
+        list.push({ x, z, y: terrain.height(x, z) - 0.03, turn: rng.range(0, 6.283), scale: rng.range(s.scale[0], s.scale[1]) * (meadow ? 1.85 : 1.15) });
       }
       const mat = plantMaterial({ bloom, persist: 0 });
       const g = bloom ? flowerGeometry(s.what.slice(7) as FlowerKind, 5) : fernGeometry(6);
@@ -396,14 +398,16 @@ export class World implements View {
     }
     this.sky.follow(this.focus, this.camera.position);
     const eye = this.regrowth ? this.focus : this.camera.position;
-    G.uEye.value.set(eye.x, eye.z, this.regrowth ? 2.1 : 1);
+    // From up there single blades are thinner than a pixel, so fewer and wider ones look the same.
+    const share = this.regrowth ? 0.36 : 1;
+    G.uEye.value.set(eye.x, eye.z, this.regrowth ? 3.1 : 1);
     if (this.regrowth) {
       G.uRegrow.value = 1;
-      this.regrowth.grass.update(eye);
+      this.regrowth.grass.update(eye, 0.6);
       for (const y of this.regrowth.young) y.tree.scale.setScalar(Math.max(0.001, smoothstep(y.from, y.from + 0.42, this.condition) * y.size));
     }
     for (const p of this.patches) p.mesh.visible = Math.hypot(p.x - eye.x, p.z - eye.z) < p.reach;
-    this.grass.update(eye);
+    this.grass.update(eye, share);
     this.life.update(this.camera.position);
   }
 

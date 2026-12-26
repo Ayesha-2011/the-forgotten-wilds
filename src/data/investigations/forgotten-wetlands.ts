@@ -56,7 +56,7 @@ export const forgottenWetlands: InvestigationDef = {
       likelihood: { nutrients: 0.88, salt: 0.12, herbicide: 0.12, drying: 0.15 }, key: true,
     },
     {
-      id: 'fw-ditch', tag: 'FW-H1', kind: 'habitat', name: 'Eastern inflow ditch', prop: 'inflow-ditch', position: [22, -12], turn: -1.2,
+      id: 'fw-ditch', tag: 'FW-H1', kind: 'habitat', name: 'Eastern inflow ditch', prop: 'inflow-ditch', position: [22, -12], turn: -2.07,
       required: true, mode: 'observe', prompt: 'Look at the inflow',
       fieldNote: 'Brown water pours straight in from the fields. Cut stumps show where a belt of reeds used to stand. The algae is thickest right here.',
       labNote: 'The reeds used to filter this water. Without them, everything from the fields goes straight into the pool.',
