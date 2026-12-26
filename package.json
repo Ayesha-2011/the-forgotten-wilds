@@ -1,0 +1,32 @@
+{
+  "name": "the-forgotten-wilds",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "An environmental mystery adventure: explore failing ecosystems, gather evidence, and work out what is really wrong.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@fontsource/alegreya": "^6.0.0",
+    "@fontsource/alegreya-sans": "^6.0.0",
+    "@fontsource/im-fell-double-pica": "^6.0.0",
+    "@fontsource/im-fell-double-pica-sc": "^6.0.0",
+    "@fontsource/martian-mono": "^6.0.0",
+    "n8ao": "^2.1.2",
+    "postprocessing": "^6.39.6",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@tensorflow/tfjs": "^4.22.0",
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.187.0",
+    "typescript": "5.9",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}
