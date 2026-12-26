@@ -40,6 +40,12 @@ Open http://localhost:5173. No account or key is needed. `npm run build` writes 
 
 Touch screens get an on-screen stick. Before each investigation you choose Relaxed (no timer), Standard (three minutes) or Challenge (one minute). The clock covers the final decision only, and running out never ends the game.
 
+## Speed
+
+The game draws only what the camera can see, and picks one of four picture levels to suit the device. If frames still come slowly it lowers the resolution, then the amount of detail. You can also choose the level yourself in Settings.
+
+On a laptop with a GeForce RTX 3050 it draws about 200 frames a second at 1920×1080 on the highest level. In a browser with no graphics acceleration at all it manages about 10, so the title screen says so and explains which browser setting to turn on.
+
 ## The four places
 
 Each has its own cause, its own misleading clue and its own landscape: **Willow Grove**, **The Silent Meadow**, **Root Valley** and **Forgotten Wetlands**. They open in order. The other regions on the map are ideas for later and cannot be played.
@@ -98,6 +104,6 @@ The [earlier map](docs/graphify/before.png) is kept for comparison.
 
 A game by Ayesha-2011.
 
-Libraries: [Three.js](https://github.com/mrdoob/three.js), [postprocessing](https://github.com/pmndrs/postprocessing), [N8AO](https://github.com/N8python/n8ao). Typefaces: IM Fell Double Pica by Igino Marini, Alegreya and Alegreya Sans by Juan Pablo del Peral, Martian Mono by Evil Martians, all through [Fontsource](https://fontsource.org).
+Library: [Three.js](https://github.com/mrdoob/three.js). Typefaces: IM Fell Double Pica by Igino Marini, Alegreya and Alegreya Sans by Juan Pablo del Peral, Martian Mono by Evil Martians, all through [Fontsource](https://fontsource.org).
 
 The places, people and the Wilds Research Network are fictional.

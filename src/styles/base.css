@@ -109,3 +109,7 @@ input[type='checkbox'], input[type='radio'] { accent-color: #2f4432; width: 18px
 *::-webkit-scrollbar-thumb { background: rgb(120 110 78 / 0.55); border-radius: 5px; border: 2px solid transparent; background-clip: padding-box; }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; } }
+
+/* Covers the picture while a place loads or changes. */
+.curtain { position: fixed; inset: 0; background: #12211c; pointer-events: none; }
+.curtain[hidden] { display: none; }

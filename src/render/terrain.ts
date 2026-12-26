@@ -1,49 +1,79 @@
 import * as THREE from 'three';
 import { clamp, Noise, smoothstep } from '../core/noise';
 import { wild } from './shared';
-import { layerIndex, SURFACE_GLSL, surfaceUniforms, type SurfaceLayer, type SurfaceSet } from './surfaces';
+
+export interface GroundColors {
+  /** Main ground colour and the second shade that drifts through it. */
+  base: THREE.ColorRepresentation;
+  over: THREE.ColorRepresentation;
+  /** What the ground turns to where the site is unhealthy. */
+  dry: THREE.ColorRepresentation;
+  path: THREE.ColorRepresentation;
+  wet: THREE.ColorRepresentation;
+  rock: THREE.ColorRepresentation;
+}
 
 export interface TerrainSpec {
   seed: number;
   height: (x: number, z: number, n: Noise) => number;
   paths: { points: [number, number][]; width: number }[];
-  layers: { base: SurfaceLayer; over: SurfaceLayer; path: SurfaceLayer; wet: SurfaceLayer };
-  /** 0..1 share of the 'over' layer. */
+  colors: GroundColors;
+  /** 0..1 share of the second shade. */
   over: (x: number, z: number, n: Noise) => number;
   waterLevel: number | null;
-  tint: THREE.ColorRepresentation;
-  dryTint: THREE.ColorRepresentation;
 }
 
-export const WORLD = 260;
+export const WORLD = 256;
 export const PLAY_RADIUS = 47;
 const MAP = 512;
+/** The middle of the map is cut into small tiles, so what is behind the camera is never drawn. */
+const INNER = 64, TILE = 32;
 
 /** Ground surface plus everything other systems ask about it. */
 export class Terrain {
   readonly noise: Noise;
-  readonly mesh: THREE.Mesh;
+  readonly group = new THREE.Group();
   private readonly control = new Uint8Array(MAP * MAP * 4);
   private readonly controlTex: THREE.DataTexture;
+  /** Heights on the same grid as the drawn triangles, so feet and roots meet the ground exactly. */
+  private readonly grid: Float32Array;
+  private readonly side: number;
+  readonly cell: number;
+  /** Ground colours, shared with the grass so blades grow out of the colour below them. */
+  readonly uniforms: Record<string, THREE.IUniform>;
 
-  constructor(readonly spec: TerrainSpec, surfaces: SurfaceSet, segments: number) {
+  constructor(readonly spec: TerrainSpec, tileCells: number) {
     this.noise = new Noise(spec.seed);
+    this.cell = TILE / tileCells;
+    this.side = Math.round((INNER * 2) / this.cell) + 1;
+    this.grid = new Float32Array(this.side * this.side);
+    for (let j = 0; j < this.side; j++) for (let i = 0; i < this.side; i++) this.grid[j * this.side + i] = spec.height(i * this.cell - INNER, j * this.cell - INNER, this.noise);
     this.paintControl();
     this.controlTex = new THREE.DataTexture(this.control, MAP, MAP);
     this.controlTex.minFilter = this.controlTex.magFilter = THREE.LinearFilter;
     this.controlTex.needsUpdate = true;
-    this.mesh = new THREE.Mesh(this.buildGeometry(segments), this.buildMaterial(surfaces));
-    this.mesh.receiveShadow = true;
-    this.mesh.name = 'terrain';
+    const { colors } = spec;
+    this.uniforms = { uControl: { value: this.controlTex }, uBase: { value: new THREE.Color(colors.base) }, uOver: { value: new THREE.Color(colors.over) }, uDry: { value: new THREE.Color(colors.dry) } };
+    const material = this.buildMaterial();
+    const tile = (x: number, z: number, size: number, cells: number) => {
+      const mesh = new THREE.Mesh(this.buildTile(x, z, size, cells), material);
+      mesh.receiveShadow = true;
+      mesh.matrixAutoUpdate = false;
+      this.group.add(mesh);
+    };
+    for (let z = -INNER; z < INNER; z += TILE) for (let x = -INNER; x < INNER; x += TILE) tile(x, z, TILE, tileCells);
+    for (let z = -WORLD / 2; z < WORLD / 2; z += INNER) for (let x = -WORLD / 2; x < WORLD / 2; x += INNER) if (x < -INNER || x >= INNER || z < -INNER || z >= INNER) tile(x, z, INNER, tileCells / 2);
+    this.group.name = 'terrain';
   }
 
   height(x: number, z: number): number {
-    return this.spec.height(x, z, this.noise);
-  }
-
-  normal(x: number, z: number, target = new THREE.Vector3()): THREE.Vector3 {
-    const e = 0.4;
-    return target.set(this.height(x - e, z) - this.height(x + e, z), e * 2, this.height(x, z - e) - this.height(x, z + e)).normalize();
+    const u = (x + INNER) / this.cell, v = (z + INNER) / this.cell;
+    const i = Math.floor(u), j = Math.floor(v);
+    if (i < 0 || j < 0 || i >= this.side - 1 || j >= this.side - 1) return this.spec.height(x, z, this.noise);
+    const fx = u - i, fz = v - j, k = j * this.side + i, g = this.grid;
+    const b = g[k + 1], c = g[k + this.side];
+    // The same diagonal as the triangles.
+    return fx + fz <= 1 ? g[k] + (b - g[k]) * fx + (c - g[k]) * fz : g[k + this.side + 1] + (c - g[k + this.side + 1]) * (1 - fx) + (b - g[k + this.side + 1]) * (1 - fz);
   }
 
   pathDistance(x: number, z: number): number {
@@ -86,140 +116,95 @@ export class Terrain {
         const z = ((j + 0.5) / MAP - 0.5) * WORLD;
         const k = (j * MAP + i) * 4;
         const far = Math.max(Math.abs(x), Math.abs(z)) > 75;
-        const path = far ? 0 : smoothstep(0.55, -0.45, this.pathDistance(x, z) + n.n2(x * 0.5, z * 0.5) * 0.4);
+        const path = far ? 0 : smoothstep(0.75, -0.65, this.pathDistance(x, z) + n.n2(x * 0.5, z * 0.5) * 0.3);
         this.control[k] = path * 255;
         this.control[k + 1] = clamp(spec.over(x, z, n)) * 255;
-        const h = spec.waterLevel === null ? 9 : spec.height(x, z, n) - spec.waterLevel;
-        this.control[k + 2] = smoothstep(0.75, 0.02, h + n.n2(x * 0.3, z * 0.3) * 0.18) * 255;
+        const h = spec.waterLevel === null ? 9 : this.height(x, z) - spec.waterLevel;
+        this.control[k + 2] = smoothstep(0.6, 0.02, h + n.n2(x * 0.3, z * 0.3) * 0.14) * 255;
         this.control[k + 3] = 255;
       }
     }
   }
 
-  private buildGeometry(segments: number): THREE.BufferGeometry {
-    // Vertices bunch up toward the middle, where the player walks.
-    const n = segments + 1;
-    const pos = new Float32Array(n * n * 3);
-    const warp = (t: number) => {
-      const s = t * 2 - 1;
-      return (s * 0.42 + Math.sign(s) * Math.pow(Math.abs(s), 3) * 0.58) * (WORLD / 2);
-    };
-    for (let j = 0; j < n; j++) {
-      for (let i = 0; i < n; i++) {
-        const x = warp(i / segments);
-        const z = warp(j / segments);
-        pos.set([x, this.height(x, z), z], (j * n + i) * 3);
-      }
+  private buildTile(x0: number, z0: number, size: number, cells: number): THREE.BufferGeometry {
+    const n = cells + 1, step = size / cells;
+    const rim = cells * 4;
+    const pos = new Float32Array((n * n + rim) * 3);
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      const x = x0 + i * step, z = z0 + j * step;
+      pos.set([x, this.height(x, z), z], (j * n + i) * 3);
     }
-    const idx = new Uint32Array(segments * segments * 6);
-    let k = 0;
-    for (let j = 0; j < segments; j++) {
-      for (let i = 0; i < segments; i++) {
-        const a = j * n + i;
-        idx[k++] = a; idx[k++] = a + n; idx[k++] = a + 1;
-        idx[k++] = a + 1; idx[k++] = a + n; idx[k++] = a + n + 1;
-      }
+    const idx: number[] = [];
+    for (let j = 0; j < cells; j++) for (let i = 0; i < cells; i++) {
+      const a = j * n + i;
+      idx.push(a, a + n, a + 1, a + 1, a + n, a + n + 1);
+    }
+    // A short skirt hides the seams between fine and coarse tiles.
+    if (size !== TILE) {
+      const edge: number[] = [];
+      for (let i = 0; i < cells; i++) edge.push(i);
+      for (let j = 0; j < cells; j++) edge.push(j * n + cells);
+      for (let i = cells; i > 0; i--) edge.push(cells * n + i);
+      for (let j = cells; j > 0; j--) edge.push(j * n);
+      edge.forEach((e, i) => {
+        const low = n * n + i, next = edge[(i + 1) % rim], lowNext = n * n + ((i + 1) % rim);
+        pos.set([pos[e * 3], pos[e * 3 + 1] - 2, pos[e * 3 + 2]], low * 3);
+        idx.push(e, next, low, next, lowNext, low);
+      });
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    g.setIndex(new THREE.BufferAttribute(idx, 1));
-    g.computeVertexNormals();
+    g.setIndex(idx);
+    // Slopes are measured from the heights, so tiles meet without a visible line.
+    const nor = new Int8Array((pos.length / 3) * 4), v = new THREE.Vector3();
+    for (let i = 0; i < pos.length / 3; i++) {
+      const x = pos[i * 3], z = pos[i * 3 + 2];
+      v.set(this.height(x - step, z) - this.height(x + step, z), step * 2, this.height(x, z - step) - this.height(x, z + step)).normalize().multiplyScalar(127);
+      nor.set([v.x, v.y, v.z], i * 4);
+    }
+    g.setAttribute('normal', new THREE.BufferAttribute(nor, 4, true));
+    g.computeBoundingSphere();
     return g;
   }
 
-  private buildMaterial(surfaces: SurfaceSet): THREE.Material {
-    const { layers } = this.spec;
-    const L = (l: SurfaceLayer) => `${layerIndex(l)}.0`;
-    return wild(new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 }), {
-      uniforms: {
-        ...surfaceUniforms(surfaces),
-        uControl: { value: this.controlTex },
-        uGround: { value: new THREE.Color(this.spec.tint) },
-        uDry: { value: new THREE.Color(this.spec.dryTint) },
-      },
-      fragmentHead: `${SURFACE_GLSL}
-        uniform sampler2D uControl; uniform vec3 uGround; uniform vec3 uDry;
-        vec4 gColor; vec3 gNormal; float gAo;
-        void layer(vec2 uv, float id, float w) {
-          if (w < 0.004) return;
-          float k = smoothstep(0.35, 0.65, wNoise(uv * 0.31));
-          vec2 uv2 = mat2(0.809, -0.588, 0.588, 0.809) * uv * 0.71 + 0.37;
-          vec4 n1 = surfNormal(uv, id), n2 = surfNormal(uv2, id);
-          gColor += mix(surfColor(uv, id), surfColor(uv2, id), k) * w;
-          gNormal += mix(n1.xyz, vec3(n2.x * 0.809 + n2.y * 0.588, n2.y * 0.809 - n2.x * 0.588, n2.z), k) * w;
-          gAo += mix(n1.a, n2.a, k) * w;
-        }`,
+  private buildMaterial(): THREE.Material {
+    const { colors } = this.spec;
+    const col = (c: THREE.ColorRepresentation) => ({ value: new THREE.Color(c) });
+    return wild(new THREE.MeshLambertMaterial(), {
+      uniforms: { ...this.uniforms, uPath: col(colors.path), uWet: col(colors.wet), uRock: col(colors.rock) },
+      vertexHead: 'varying float vHp; varying float vBack; varying float vUp;',
+      world: `vHp = healthAt(wPos.xz); vUp = normal.y;
+        vBack = 1.0 - uRegrow * smoothstep(0.35, 0.95, vHp) * (1.0 - smoothstep(uAffect.z * 0.7, uAffect.z * 1.05, distance(wPos.xz, uAffect.xy)));`,
+      fragmentHead: `uniform sampler2D uControl; uniform vec3 uBase; uniform vec3 uOver; uniform vec3 uDry; uniform vec3 uPath; uniform vec3 uWet; uniform vec3 uRock;
+        varying float vHp; varying float vBack; varying float vUp; float shade;`,
       color: /* glsl */ `
-        vec2 guv = vWild.xz * 0.3;
         vec4 ctl = texture2D(uControl, vWild.xz / ${WORLD.toFixed(1)} + 0.5);
-        vec3 gN = normalize(cross(dFdx(vWild), dFdy(vWild))); gN *= sign(gN.y);
-        float hp = healthAt(vWild.xz);
-        float edge = (wNoise(vWild.xz * 2.7) - 0.5) * 0.6 + (wNoise(vWild.xz * 9.0) - 0.5) * 0.35;
-        float steep = smoothstep(0.74, 0.55, gN.y + edge * 0.1);
-        float wet = smoothstep(0.25, 0.75, ctl.b + edge * 0.3);
-        float path = smoothstep(0.3, 0.7, ctl.r + edge * 0.55);
-        path *= 1.0 - uRegrow * smoothstep(0.35, 0.95, hp) * (1.0 - smoothstep(uAffect.z * 0.7, uAffect.z * 1.05, distance(vWild.xz, uAffect.xy)));
-        float over = smoothstep(0.3, 0.7, ctl.g + edge * 0.7) * mix(0.18, 1.0, hp);
-        float bare = (1.0 - hp) * smoothstep(0.42, 0.7, wNoise(vWild.xz * 0.35) + edge * 0.4) * 0.85;
-        gColor = vec4(0.0); gNormal = vec3(0.0); gAo = 0.0;
-        float left = 1.0;
-        float w3 = steep; layer(guv * 0.6, ${L('rock')}, w3 * left); left *= 1.0 - w3;
-        float w2 = max(path, bare); layer(guv, ${L(layers.path)}, w2 * left); left *= 1.0 - w2;
-        layer(guv, ${L(layers.wet)}, wet * left); left *= 1.0 - wet;
-        layer(guv, ${L(layers.over)}, over * left); left *= 1.0 - over;
-        layer(guv, ${L(layers.base)}, left);
-        vec3 tintG = mix(uDry, uGround, clamp(hp * 0.8 + 0.2, 0.0, 1.0));
-        float macro = 0.78 + 0.44 * wFbm(vWild.xz * 0.045);
-        diffuseColor.rgb = gColor.rgb * tintG * macro * (0.45 + 0.65 * gAo) * mix(0.3, 1.0, ctl.a);
-        diffuseColor.rgb *= mix(1.0, 0.58, ctl.b * (1.0 - steep));`,
-      roughness: 'roughnessFactor = clamp(gColor.a - ctl.b * 0.3, 0.46, 1.0);',
-      normal: /* glsl */ `
-        vec3 wnT = inverseTransformDirection(normal, viewMatrix);
-        float fade = smoothstep(70.0, 12.0, length(vViewPosition));
-        wnT = normalize(wnT + vec3(gNormal.x, 0.0, gNormal.y) * 1.15 * fade);
-        normal = normalize((viewMatrix * vec4(wnT, 0.0)).xyz);`,
+        vec4 patches = texture2D(uNoise, vWild.xz * 0.045);
+        vec4 grain = texture2D(uNoise, vWild.xz * 0.31);
+        float edge = patches.g - 0.5;
+        vec3 ground = mix(uBase, uOver, smoothstep(0.36, 0.64, ctl.g + edge * 0.5));
+        ground = mix(uDry * (0.9 + 0.2 * patches.g), ground, smoothstep(0.1, 0.85, vHp + edge * 0.6));
+        ground = mix(ground, uWet, smoothstep(0.35, 0.6, ctl.b + edge * 0.3));
+        ground = mix(ground, uPath * (0.8 + 0.4 * grain.g - 0.16 * smoothstep(0.6, 0.66, grain.r) + 0.1 * patches.r), smoothstep(0.42, 0.56, ctl.r + edge * 0.28) * vBack);
+        ground = mix(ground, uRock, smoothstep(0.7, 0.58, vUp + edge * 0.12));
+        shade = ctl.a;
+        diffuseColor.rgb = ground * (0.8 + 0.2 * patches.r + 0.2 * grain.g) * mix(0.55, 1.0, shade);`,
       light: /* glsl */ `
+        /* The player's shadow is drawn here, because nothing in the real shadow map moves. */
+        vec2 toFoot = vWild.xz - uPlayer.xz;
+        vec2 along = -normalize(uSunDir.xz + 1e-4);
+        float reach = clamp(dot(toFoot, along), 0.0, 1.5);
+        float figure = distance(toFoot, along * reach) - 0.17 + abs(reach - 1.1) * 0.05;
+        outgoingLight *= 1.0 - 0.42 * smoothstep(0.1, -0.06, figure) * step(abs(vWild.y - uPlayer.y), 1.2);
         float ring = abs(distance(vWild.xz, uPulse.xy) - uPulse.z);
-        outgoingLight += vec3(0.55, 0.85, 0.62) * uPulse.w * (smoothstep(0.55, 0.0, ring) * 0.5 + smoothstep(5.0, 0.0, ring) * step(distance(vWild.xz, uPulse.xy), uPulse.z) * 0.1);`,
+        outgoingLight += vec3(0.6, 0.95, 0.66) * uPulse.w * (smoothstep(0.5, 0.1, ring) * 0.75 + smoothstep(6.0, 0.0, ring) * step(distance(vWild.xz, uPulse.xy), uPulse.z) * 0.14);`,
     });
   }
 }
 
-/** The same ground as the terrain, for pieces modelled in finer detail. Vertex colours darken wet or worn parts. */
-export function groundMaterial(surfaces: SurfaceSet, layer: SurfaceLayer, tint: THREE.ColorRepresentation): THREE.MeshStandardMaterial {
-  const L = `${layerIndex(layer)}.0`;
-  return wild(new THREE.MeshStandardMaterial({ color: tint, roughness: 1, vertexColors: true }), {
-    uniforms: surfaceUniforms(surfaces),
-    fragmentHead: SURFACE_GLSL,
-    color: `vec2 guv = vWild.xz * 0.3; vec4 gc = surfColor(guv, ${L}); vec4 gn = surfNormal(guv, ${L});
-      diffuseColor.rgb *= gc.rgb * (0.78 + 0.44 * wFbm(vWild.xz * 0.045)) * (0.45 + 0.65 * gn.a);`,
-    roughness: 'roughnessFactor = mix(0.42, gc.a, smoothstep(0.3, 0.75, vColor.g));',
-    normal: `vec3 wnG = inverseTransformDirection(normal, viewMatrix);
-      normal = normalize((viewMatrix * vec4(normalize(wnG + vec3(gn.x, 0.0, gn.y) * 0.8), 0.0)).xyz);`,
-  });
-}
-
-/** Cut soil. Vertex colours carry the layers, and level parts take on the turf that grows there. */
-export function earthMaterial(surfaces: SurfaceSet, turf: SurfaceLayer): THREE.MeshStandardMaterial {
-  const P = `${layerIndex('path')}.0`, T = `${layerIndex(turf)}.0`;
-  return wild(new THREE.MeshStandardMaterial({ roughness: 1, vertexColors: true, side: THREE.DoubleSide }), {
-    uniforms: surfaceUniforms(surfaces),
-    vertexHead: 'varying vec3 vObj;',
-    vertex: 'vObj = position;',
-    fragmentHead: `${SURFACE_GLSL}\nvarying vec3 vObj;`,
-    color: `vec3 wnE = inverseTransformDirection(normalize(vNormal), viewMatrix);
-      float level = smoothstep(0.55, 0.85, abs(wnE.y)) * step(vColor.r * 1.02, vColor.g);
-      vec2 eUv = vec2(vObj.x + vObj.z * 0.8, vObj.y * 1.15) * 0.85;
-      vec4 eC = surfColor(eUv, ${P}), eN = surfNormal(eUv, ${P});
-      vec4 tC = surfColor(vWild.xz * 0.3, ${T}), tN = surfNormal(vWild.xz * 0.3, ${T});
-      float crumbs = wNoise(eUv * 55.0) * 0.5 + wNoise(eUv * 130.0) * 0.5;
-      vec3 cut = vColor.rgb * (0.42 + 1.05 * dot(eC.rgb, vec3(0.4, 0.4, 0.2))) * (0.62 + 0.4 * eN.a) * (0.72 + 0.5 * crumbs);
-      diffuseColor.rgb = mix(cut, tC.rgb * (0.45 + 0.65 * tN.a), level);`,
-    normal: `vec3 wnF = inverseTransformDirection(normal, viewMatrix);
-      vec3 sideways = normalize(cross(vec3(0.0, 1.0, 0.0), wnF) + 1e-4);
-      wnF = normalize(wnF + mix(sideways * eN.x + vec3(0.0, eN.y, 0.0), vec3(tN.x, 0.0, tN.y), level) * 0.85 + (crumbs - 0.5) * 0.3 * (1.0 - level));
-      normal = normalize((viewMatrix * vec4(wnF, 0.0)).xyz);`,
-  });
+/** Ground pieces modelled in finer detail than the terrain. Vertex colours carry everything. */
+export function earthMaterial(): THREE.MeshLambertMaterial {
+  return wild(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
 }
 
 function segment(px: number, pz: number, a: [number, number], b: [number, number]): number {

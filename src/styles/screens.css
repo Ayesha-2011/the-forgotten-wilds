@@ -14,6 +14,7 @@
 .title h1 span { display: block; }
 .title h1 span:nth-child(2) { margin-left: 0.52em; }
 .title-mark p { margin-top: 22px; max-width: 25em; font: italic 400 clamp(19px, 2.5vh, 24px)/1.35 var(--body); color: #e3e4d2; text-shadow: 0 1px 12px rgb(6 14 10 / 0.9); }
+.title-mark .title-note { max-width: 34em; padding: 10px 14px; font: 400 16px/1.4 var(--ui); background: rgb(16 28 23 / 0.88); border: 1px solid var(--panel-line); border-radius: 4px; }
 .title-menu { display: grid; gap: 2px; justify-items: start; }
 .title-menu button { display: flex; align-items: baseline; gap: 14px; padding: 6px 0; pointer-events: auto; color: #e9e6d4; text-shadow: 0 1px 10px rgb(6 14 10 / 0.85); transition: color 0.18s, transform 0.25s var(--ease); }
 .title-menu b { font: 400 clamp(23px, 3.5vh, 31px)/1.12 var(--display); }

@@ -19,7 +19,7 @@ export interface Part {
 }
 
 const wave = (x: number, y: number, z: number, f: number) => Math.sin(x * f + z * f * 0.7) * Math.sin(y * f * 1.3 - z * f * 0.4) * Math.sin(z * f + y * 0.6 * f);
-const folds = (a: Sdf, amount: number, f: number): Sdf => (x, y, z) => a(x, y, z) + amount * wave(x + 0.03 * Math.sin(y * 30), y, z, f);
+const folds = (a: Sdf, amount: number, f: number): Sdf => (x, y, z) => a(x, y, z) + amount * 0.6 * wave(x + 0.03 * Math.sin(y * 30), y, z, f);
 
 const EYE: V3 = [0.0345, 1.64, 0.0785];
 
@@ -98,8 +98,8 @@ export function buildBody(cfg: AvatarConfig, step: number): Part[] {
   const hatted = cfg.hat !== 'none';
   const head = headShape();
   from('head', hatted);
-  add('skin', hatted ? both(head, (_x, y) => y - 1.735, 0.01) : head, [-0.12, 1.42, -0.13], [0.12, 1.8, 0.14], Math.min(step, 0.0052));
-  add('skin', handShape(), ...both2([0, 0.82, -0.02], [0.47, 1.0, 0.1]), Math.min(step, 0.0062));
+  add('skin', hatted ? both(head, (_x, y) => y - 1.735, 0.01) : head, [-0.12, 1.42, -0.13], [0.12, 1.8, 0.14], step > 0.025 ? 0.0115 : Math.min(step * 0.52, 0.0078));
+  add('skin', handShape(), ...both2([0, 0.82, -0.02], [0.47, 1.0, 0.1]), step * 0.6);
 
   from('legs', w);
   // Trousers: straight field cut, bunching at the knee and over the boot.
@@ -159,7 +159,7 @@ export function buildBody(cfg: AvatarConfig, step: number): Part[] {
     coat = blend(0.008, coat, collar);
     if (long) coat = blend(0.02, coat, cut(egg([0, 1.475, -0.095], [0.118, 0.072, 0.062]), egg([0, 1.52, -0.075], [0.085, 0.06, 0.05]), 0.015));
     add('coat', coat, ...both2([0, hem - 0.03, -0.2], [0.47, 1.57, 0.18]));
-    if (!long) add('leather', (x, y, z) => Math.max(Math.abs(torso(x, y, z) + 0.004) - 0.0055, Math.abs(y - 1.035) - 0.017), ...both2([0, 1.0, -0.15], [0.2, 1.07, 0.15]), step * 0.8);
+    if (!long) add('leather', (x, y, z) => Math.max(Math.abs(torso(x, y, z) + 0.004) - 0.0085, Math.abs(y - 1.035) - 0.017), ...both2([0, 1.0, -0.15], [0.2, 1.07, 0.15]), step * 0.8);
     if (!long) add('metal', block([0, 1.035, 0.109 * w], [0.021, 0.016, 0.006], 0.004), [-0.03, 1.01, 0.08], [0.03, 1.06, 0.14], 0.0035);
   }
   // A scarf in the accent colour ties the outfit together.
@@ -179,7 +179,7 @@ export function buildBody(cfg: AvatarConfig, step: number): Part[] {
   // Hair stops at the hat band.
   const tuck = (f: Sdf): Sdf => (!hatted ? f : both(f, (_x, y, z) => y - 1.722 - z * 0.07, 0.006));
   const H: [V3, V3] = [[-0.17, 1.38, -0.21], [0.17, 1.86, 0.15]];
-  const hs = Math.min(step, 0.006);
+  const hs = step * 0.62;
   if (cfg.hair === 'short') {
     const top = blend(0.03, grow(skull, 0.012), limb([-0.05, 1.768, 0.05], [0.045, 1.775, 0.03], 0.03 * under, 0.034 * under), limb([0.02, 1.765, 0.068], [0.06, 1.735, 0.066], 0.02, 0.014));
     add('hair', tuck(strands(both(cut(top, face, 0.012), neckline, 0.02), 0.0032)), ...H, hs, 'head');
@@ -246,7 +246,7 @@ export function buildBody(cfg: AvatarConfig, step: number): Part[] {
     add('pack', folds(bag, 0.0036, 30), [-0.2, 1.0, back - 0.2], [0.2, 1.46, back + 0.02], step, 'chest');
     const roll: Sdf = (x, y, z) => { const r = Math.hypot(y - 1.48, z - back + 0.085); return Math.max(r - 0.056 + 0.002 * Math.sin(Math.atan2(y - 1.48, z - back + 0.085) * 2 + r * 420), Math.abs(x) - 0.17); };
     add('accent', roll, [-0.19, 1.4, back - 0.16], [0.19, 1.56, back], step, 'chest');
-    const strapAcross = (x: number): Sdf => (px, y, z) => Math.max(Math.abs(Math.abs(px) - x) - 0.011, Math.abs(blend(0.02, block([0, 1.3, back - 0.083], [0.136, 0.25, 0.078], 0.05))(px, y, z)) - 0.0035, back - 0.02 < z ? 1 : -1, 1.09 - y);
+    const strapAcross = (x: number): Sdf => (px, y, z) => Math.max(Math.abs(Math.abs(px) - x) - 0.011, Math.abs(blend(0.02, block([0, 1.3, back - 0.083], [0.136, 0.25, 0.078], 0.05))(px, y, z)) - 0.008, back - 0.02 < z ? 1 : -1, 1.09 - y);
     add('leather', strapAcross(0.07), [-0.1, 1.08, back - 0.19], [0.1, 1.58, back], step * 0.8, 'chest');
   } else if (cfg.pack === 'sample-case') {
     add('pack', blend(0.004, block([0, 1.24, back - 0.075], [0.13, 0.17, 0.058], 0.022), ...[-0.06, 0.02, 0.1].map((o) => block([0, 1.24 + o, back - 0.075], [0.134, 0.006, 0.062], 0.004))), [-0.16, 1.04, back - 0.16], [0.16, 1.44, back + 0.01], step * 0.9, 'chest');
@@ -262,7 +262,7 @@ export function buildBody(cfg: AvatarConfig, step: number): Part[] {
   const line: Sdf = cfg.pack === 'satchel'
     ? (x, y) => Math.abs((x + 0.105) * 0.87 - (1.42 - y) * 0.5) - 0.015
     : (x, y) => Math.max(Math.abs(Math.abs(x) - 0.092 - Math.max(0, 1.3 - y) * 0.16) - 0.017, 1.12 - y);
-  add('leather', (x, y, z) => Math.max(Math.abs(cloth(x, y, z)) - 0.0058, line(x, y, z), y < 0.98 ? 1 : -1, cfg.pack !== 'satchel' && z < -0.09 ? 1 : -1), [-0.24, 0.97, -0.17], [0.24, 1.49, 0.17], step * 0.8);
+  add('leather', (x, y, z) => Math.max(Math.abs(cloth(x, y, z)) - 0.0088, line(x, y, z), y < 0.98 ? 1 : -1, cfg.pack !== 'satchel' && z < -0.09 ? 1 : -1), [-0.24, 0.97, -0.17], [0.24, 1.49, 0.17], step * 0.8);
   return parts.filter((p) => p.geometry.attributes.position.count > 0);
 }
 

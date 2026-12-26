@@ -1,113 +1,112 @@
-import { N8AOPostPass } from 'n8ao';
-import { BloomEffect, EffectComposer, EffectPass, RenderPass, SMAAEffect, SMAAPreset, ToneMappingEffect, ToneMappingMode, type Pass } from 'postprocessing';
 import * as THREE from 'three';
 import type { Quality } from '../config/player';
 import { GpuClock } from './gpu-clock';
-import { GradeEffect, NEUTRAL, ShaftsEffect, type Grade } from './effects';
-import { detectQuality, QUALITY, type QualityLevel } from './quality';
+import { detectQuality, QUALITY, type QualityLevel, type QualityName } from './quality';
 import { G } from './shared';
+import { installLook, type Grade } from './tone';
 
 /** Anything the engine can put on screen: a biome, the lab, the map. */
 export interface View {
   readonly scene: THREE.Scene;
   readonly camera: THREE.PerspectiveCamera;
   readonly grade?: Grade;
-  /** Strength of the light shafts, 0 for none. */
-  readonly shafts?: number;
-  /** Radius and strength of contact shadows. */
-  readonly ao?: { radius: number; intensity: number };
   /** Called when the view goes on screen, to set the shared light and haze. */
   enter?(): void;
   update(dt: number): void;
-  beforeRender?(renderer: THREE.WebGLRenderer): void;
   resize?(aspect: number): void;
   dispose(): void;
 }
+
+const STEPS: QualityName[] = ['lowest', 'low', 'medium', 'high'];
 
 export class Engine {
   readonly renderer: THREE.WebGLRenderer;
   quality: QualityLevel;
   view: View | null = null;
   time = 0;
-  private composer: EffectComposer;
-  private passes: Pass[] = [];
-  private grade = new GradeEffect();
-  private shafts: ShaftsEffect | null = null;
+  private auto: boolean;
   private scale = 1;
-  private frames = { sum: 0, count: 0, calm: 0, before: 0, capped: false };
+  private frames = { sum: 0, count: 0, calm: 0, bad: 0, before: 0, capped: false, long: 0 };
   private readonly clock: GpuClock;
-  private tick = 0;
+  /** Covers the picture during changes of scene. */
+  private readonly curtain = document.createElement('div');
+  private level = 0;
   private fadeTarget = 1;
   private fadeRate = 0;
   private fadeDone: (() => void) | null = null;
 
   constructor(readonly canvas: HTMLCanvasElement, quality: Quality) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, stencil: false, depth: false, powerPreference: 'high-performance' });
-    this.renderer.toneMapping = THREE.NoToneMapping;
+    installLook();
+    this.auto = quality === 'auto';
+    this.quality = this.resolve(quality);
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: this.quality.name !== 'lowest', stencil: false, alpha: false, powerPreference: 'high-performance' });
+    this.renderer.toneMapping = THREE.CustomToneMapping;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    // Nothing that casts a shadow moves, so each scene draws its shadows once.
+    this.renderer.shadowMap.autoUpdate = false;
     this.renderer.info.autoReset = false;
-    this.quality = this.resolve(quality);
     this.clock = new GpuClock(this.renderer.getContext() as WebGL2RenderingContext);
-    this.composer = new EffectComposer(this.renderer, { frameBufferType: THREE.HalfFloatType, multisampling: 0 });
+    this.curtain.className = 'curtain';
+    canvas.after(this.curtain);
     this.resize();
     addEventListener('resize', () => this.resize());
   }
 
   private resolve(q: Quality): QualityLevel {
-    return QUALITY[q === 'auto' ? detectQuality(this.renderer.getContext() as WebGL2RenderingContext) : q];
+    // Saves from earlier versions can hold a level that no longer exists.
+    return QUALITY[q === 'auto' ? detectQuality() : q] ?? QUALITY.high;
   }
 
-  /** Takes full effect for scenes built after the change. */
+  /** Resolution and plant cover change at once. The rest applies to scenes built afterwards. */
   setQuality(q: Quality): void {
+    this.auto = q === 'auto';
     this.quality = this.resolve(q);
     this.scale = 1;
+    this.frames = { sum: 0, count: 0, calm: 0, bad: 0, before: 0, capped: false, long: 0 };
     this.resize();
-    if (this.view) this.setView(this.view);
   }
 
   setView(view: View): void {
     this.view = view;
     view.enter?.();
-    for (const p of this.passes) {
-      this.composer.removePass(p);
-      p.dispose();
-    }
-    this.passes = [];
-    const q = this.quality;
-    const add = (p: Pass) => {
-      this.composer.addPass(p);
-      this.passes.push(p);
-    };
-    add(new RenderPass(view.scene, view.camera));
-    if (q.ao !== 'off') {
-      const { width, height } = this.canvas;
-      const ao = new N8AOPostPass(view.scene, view.camera, width, height) as unknown as Pass & { configuration: Record<string, unknown> };
-      Object.assign(ao.configuration, { aoRadius: view.ao?.radius ?? 1.1, distanceFalloff: 1, intensity: view.ao?.intensity ?? 1.7, halfRes: q.ao === 'half', aoSamples: q.ao === 'half' ? 10 : 16, denoiseSamples: 4, denoiseRadius: 9, gammaCorrection: false, depthAwareUpsampling: true });
-      add(ao);
-    }
-    const grade = view.grade ?? NEUTRAL;
-    this.grade = Object.assign(new GradeEffect(), { fade: this.grade.fade });
-    this.grade.apply(grade);
-    this.renderer.toneMappingExposure = grade.exposure;
-    this.shafts = null;
-    if (q.shafts && view.shafts) {
-      // Shafts read the depth buffer directly, so they get a pass of their own.
-      this.shafts = new ShaftsEffect(q.shafts);
-      add(new EffectPass(view.camera, this.shafts));
-    }
-    const tone = new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC });
-    const effects = q.bloom ? [new BloomEffect({ intensity: 0.42, luminanceThreshold: 0.95, luminanceSmoothing: 0.35, mipmapBlur: true, radius: 0.72 }), tone, this.grade] : [tone, this.grade];
-    add(new EffectPass(view.camera, ...effects));
-    if (q.smaa) add(new EffectPass(view.camera, new SMAAEffect({ preset: SMAAPreset.MEDIUM })));
+    this.renderer.toneMappingExposure = view.grade?.exposure ?? 1;
+    this.redrawShadows();
+    this.frames.sum = this.frames.count = 0;
+    this.settling = 12;
     this.resize();
+  }
+
+  /**
+   * Finishes the first pictures of a new scene behind the curtain. They send everything
+   * to the graphics card, which would show up as a stutter once the player can see it.
+   */
+  async warm(): Promise<void> {
+    const { view } = this;
+    if (!view) return;
+    const gl = this.renderer.getContext(), pixel = new Uint8Array(4), culled: THREE.Object3D[] = [];
+    view.scene.traverse((o) => { if (o.frustumCulled) culled.push(o); });
+    for (let i = 0; i < 3; i++) {
+      // The first picture includes what stands behind the camera.
+      for (const o of culled) o.frustumCulled = i > 0;
+      this.draw(view);
+      // Reading a pixel back waits until the picture is really finished.
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      await new Promise((done) => setTimeout(done));
+    }
+    this.settling = 12;
+  }
+
+  redrawShadows(): void {
+    this.renderer.shadowMap.needsUpdate = true;
   }
 
   resize(): void {
     const w = Math.max(2, innerWidth);
     const h = Math.max(2, innerHeight);
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, this.quality.pixelRatio) * this.scale);
-    this.composer.setSize(w, h);
+    const { pixelRatio, pixels } = this.quality;
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, pixelRatio, Math.sqrt(pixels / (w * h))) * this.scale);
+    this.renderer.setSize(w, h, false);
     if (this.view) {
       this.view.camera.aspect = w / h;
       this.view.resize?.(w / h);
@@ -122,46 +121,67 @@ export class Engine {
     const { view } = this;
     if (!view) return;
     view.update(dt);
-    this.renderer.info.reset();
-    // Shadows move slowly, so every other frame is enough.
-    this.renderer.shadowMap.autoUpdate = false;
-    this.renderer.shadowMap.needsUpdate = this.tick++ % 2 === 0 || dt === 0;
-    view.beforeRender?.(this.renderer);
-    this.shafts?.aim(view.camera, G.uSunDir.value, G.uFogSun.value, view.shafts ?? 0);
-    this.clock.measure(() => this.composer.render(dt));
+    this.draw(view);
     this.adapt(dt);
   }
 
+  private settling = 0;
+
+  private draw(view: View): void {
+    this.renderer.info.reset();
+    this.clock.measure(() => this.renderer.render(view.scene, view.camera));
+  }
+
   /**
-   * Lowers the resolution when the graphics card cannot keep up, and raises it again later.
+   * Lowers the resolution when the device cannot keep up, and raises it again later.
    * Slow frames alone prove nothing: a screen or a battery saver can cap the frame rate.
    */
   private adapt(dt: number): void {
-    if (dt > 0.12 || document.hidden) return;
+    if (document.hidden) return;
+    // The first moments of a scene say nothing about how it will run.
+    if (this.settling > 0) { this.settling--; return; }
     const f = this.frames;
+    // One long pause is only loading. Several in a row mean a very slow device.
+    f.long = dt > 0.25 ? f.long + 1 : 0;
+    if (f.long === 1 || f.long === 2) return;
+    const floor = this.quality.pixels < 300_000 ? 0.75 : 0.5;
     f.sum += dt;
-    if (++f.count < 50) return;
+    // Judge sooner when it is clearly struggling.
+    if (++f.count < (f.sum / f.count > 0.12 ? 5 : f.sum / f.count > 0.03 ? 14 : 45)) return;
     const frame = (f.sum / f.count) * 1000;
     f.sum = f.count = 0;
     const gpu = this.clock.take();
-    // Aim for 60 frames a second, but not by making the picture soft.
-    const slow = frame > (this.scale > 0.82 ? 18.6 : 24.5);
     const step = (to: number) => {
       f.calm = 0;
       f.before = to < this.scale ? frame : 0;
-      this.scale = Math.min(1, Math.max(0.55, to));
+      this.scale = Math.min(1, Math.max(floor, to));
       this.resize();
     };
     if (gpu === null && f.before) {
       // Without a timer, check whether the last step down helped. If not, undo it for good.
       if (frame > f.before * 0.93) {
         f.capped = true;
-        return step(this.scale + 0.16);
+        step(this.scale + 0.2);
+        return this.lighten(frame);
       }
       f.before = 0;
     }
-    if (slow && !f.capped && this.scale > 0.56 && (gpu === null || gpu > frame * 0.7)) step(this.scale - (frame > 28 ? 0.16 : 0.08));
-    else if (this.scale < 1 && (gpu === null ? frame < 17.5 : gpu < 9) && ++f.calm > 5) step(this.scale + 0.06);
+    const slow = frame > 18.6 && (gpu === null || gpu > frame * 0.6);
+    if (slow && !f.capped && this.scale > floor + 0.01) step(this.scale - (frame > 28 ? 0.25 : 0.1));
+    else if (frame > 24) this.lighten(frame);
+    else {
+      f.bad = 0;
+      if (this.scale < 1 && (gpu === null ? frame < 17.5 : gpu < 8) && ++f.calm > 5) step(this.scale + 0.06);
+    }
+  }
+
+  /** Still slow at the smallest picture: draw fewer plants, if the player left the choice to us. */
+  private lighten(frame: number): void {
+    const at = STEPS.indexOf(this.quality.name);
+    if (!this.auto || at < 1 || frame < 24 || ++this.frames.bad < 2) return;
+    this.quality = QUALITY[STEPS[at - 1]];
+    this.frames = { sum: 0, count: 0, calm: 0, bad: 0, before: 0, capped: false, long: 0 };
+    this.resize();
   }
 
   fade(to: 0 | 1, seconds: number): Promise<void> {
@@ -173,10 +193,11 @@ export class Engine {
 
   private stepFade(dt: number): void {
     if (!this.fadeDone) return;
-    const v = this.grade.fade;
-    const next = this.fadeTarget > v ? Math.min(this.fadeTarget, v + dt * this.fadeRate) : Math.max(this.fadeTarget, v - dt * this.fadeRate);
-    this.grade.fade = next;
-    if (next === this.fadeTarget) {
+    const v = this.level;
+    this.level = this.fadeTarget > v ? Math.min(this.fadeTarget, v + dt * this.fadeRate) : Math.max(this.fadeTarget, v - dt * this.fadeRate);
+    this.curtain.style.opacity = String(1 - this.level);
+    this.curtain.hidden = this.level === 1;
+    if (this.level === this.fadeTarget) {
       const done = this.fadeDone;
       this.fadeDone = null;
       done();
@@ -184,11 +205,8 @@ export class Engine {
   }
 
   /** A small picture of the current view, for reports and comparisons. */
-  capture(width: number, height: number, quality = 0.82, ignoreFade = false): string {
-    const { fade } = this.grade;
-    if (ignoreFade) this.grade.fade = 1;
-    this.composer.render(0);
-    this.grade.fade = fade;
+  capture(width: number, height: number, quality = 0.82): string {
+    if (this.view) this.draw(this.view);
     const out = document.createElement('canvas');
     out.width = width;
     out.height = height;

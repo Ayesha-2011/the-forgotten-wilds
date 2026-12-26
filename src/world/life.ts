@@ -4,6 +4,8 @@ import { G, GLSL_COMMON } from '../render/shared';
 import type { Terrain } from '../render/terrain';
 import type { LifeSpec } from './biomes';
 
+/** Finishes a colour the same way the built-in materials do. */
+const FINISH = '\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n';
 const color = (c: THREE.ColorRepresentation) => ({ value: new THREE.Color(c) });
 
 /** Everything small that moves: pollen, leaves, butterflies, birds and mist. */
@@ -13,12 +15,13 @@ export class Life {
 
   constructor(spec: LifeSpec, terrain: Terrain, amount: number, seed: number) {
     const rng = new Rng(seed);
-    if (spec.motes) this.group.add(this.motes(Math.round(spec.motes * amount), spec.moteColor, rng));
-    if (spec.leaves) this.group.add(this.flutter('leaf', spec.leaves, spec.leafColor, terrain, rng));
+    if (spec.motes) this.group.add(this.motes(Math.round(spec.motes * amount * 0.6), spec.moteColor, rng));
+    if (spec.leaves) this.group.add(this.flutter('leaf', Math.round(spec.leaves * amount), spec.leafColor, terrain, rng));
     if (spec.butterflies) this.group.add(this.flutter('butterfly', spec.butterflies * 2, '#f1e4c8', terrain, rng));
     if (spec.dragonflies) this.group.add(this.flutter('dragonfly', spec.dragonflies * 2, '#57a0a8', terrain, rng));
     if (spec.birds) this.group.add(this.birds(spec.birds, rng));
-    if (spec.mist) this.group.add(this.mist(Math.round(spec.mist * Math.min(1, amount)), terrain, rng));
+    // Mist covers a lot of the screen, so weaker graphics chips go without.
+    if (spec.mist && amount > 0.7) this.group.add(this.mist(Math.round(spec.mist * 0.6), terrain, rng));
   }
 
   update(focus: THREE.Vector3): void {
@@ -46,7 +49,7 @@ export class Life {
           gl_PointSize = clamp((10.0 + 14.0 * aRnd) / max(d, 0.4) * 2.2, 1.5, 22.0);
           gl_Position = projectionMatrix * mv;
         }`,
-      fragmentShader: 'uniform vec3 uTint; varying float vA; void main(){ float r = length(gl_PointCoord - 0.5); gl_FragColor = vec4(uTint * 1.4, smoothstep(0.5, 0.0, r) * vA * 0.6); }',
+      fragmentShader: 'uniform vec3 uTint; varying float vA; void main(){ float r = length(gl_PointCoord - 0.5); gl_FragColor = vec4(uTint * 1.4, smoothstep(0.5, 0.3, r) * vA * 0.55);\n#include <colorspace_fragment>\n}',
     });
     const p = new THREE.Points(g, m);
     p.frustumCulled = false;
@@ -100,14 +103,14 @@ export class Life {
     const m = new THREE.ShaderMaterial({
       side: THREE.DoubleSide, transparent: kind === 'dragonfly', depthWrite: kind !== 'dragonfly',
       uniforms: { ...G },
-      vertexShader: `${GLSL_COMMON}\nattribute vec3 aHome; attribute vec2 aRnd; attribute vec3 aTone; attribute float aWing; varying vec3 vTone; varying vec2 vUv2; varying float vWing; varying vec3 vW;
-        void main(){ ${motion} p *= show; ${turn} vW = w; vTone = aTone; vUv2 = uv; vWing = aWing; gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0); }`,
-      fragmentShader: `${GLSL_COMMON}\nvarying vec3 vTone; varying vec2 vUv2; varying float vWing; varying vec3 vW;
+      vertexShader: `${GLSL_COMMON}\nattribute vec3 aHome; attribute vec2 aRnd; attribute vec3 aTone; attribute float aWing; varying vec3 vTone; varying vec2 vUv2; varying float vWing; varying vec2 vHaze;
+        void main(){ ${motion} p *= show; ${turn} vHaze = hazeAt(w); vTone = aTone; vUv2 = uv; vWing = aWing; gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0); }`,
+      fragmentShader: `${GLSL_COMMON}\nvarying vec3 vTone; varying vec2 vUv2; varying float vWing; varying vec2 vHaze;
         void main(){ vec2 q = vUv2 - 0.5; vec3 c = vTone; float a = 1.0;
           ${kind === 'leaf' ? 'if (length(q * vec2(1.0, 0.95)) > 0.46 - abs(q.y) * 0.3) discard; c *= 0.8 + 0.4 * step(abs(q.x), 0.03);' : ''}
-          ${kind === 'butterfly' ? 'if (abs(vWing) > 0.5) { float e = length(vec2(vUv2.x - 0.35, q.y * 1.1)); if (e > 0.62 - 0.25 * step(abs(q.y + 0.02), 0.035)) discard; c = mix(c, vec3(0.07, 0.05, 0.04), smoothstep(0.42, 0.55, e)); c *= 0.8 + 0.4 * wNoise(vUv2 * 9.0); } else c = vec3(0.06, 0.05, 0.04);' : ''}
+          ${kind === 'butterfly' ? 'if (abs(vWing) > 0.5) { float e = length(vec2(vUv2.x - 0.35, q.y * 1.1)); if (e > 0.62 - 0.25 * step(abs(q.y + 0.02), 0.035)) discard; c = mix(c, vec3(0.07, 0.05, 0.04), smoothstep(0.42, 0.55, e)); } else c = vec3(0.06, 0.05, 0.04);' : ''}
           ${kind === 'dragonfly' ? 'if (abs(vWing) > 0.5) { c = vec3(0.75, 0.85, 0.85); a = 0.34; }' : ''}
-          float lit = 0.5 + 0.5 * max(uSunDir.y, 0.0); vec3 eye = normalize(cameraPosition - vW); c *= lit * 0.9 + uSunColor * 0.6 * (0.4 + pow(max(dot(-eye, uSunDir), 0.0), 2.0)); gl_FragColor = vec4(applyFog(c, vW), a); }`,
+          gl_FragColor = vec4(applyHaze(c * (0.55 + 0.5 * uSunColor), vHaze), a);${FINISH}}`,
     });
     const mesh = new THREE.Mesh(g, m);
     mesh.frustumCulled = false;
@@ -122,11 +125,11 @@ export class Life {
     g.instanceCount = count;
     const m = new THREE.ShaderMaterial({
       side: THREE.DoubleSide, uniforms: { ...G },
-      vertexShader: `${GLSL_COMMON}\nattribute vec3 aRnd; varying vec3 vW;
+      vertexShader: `${GLSL_COMMON}\nattribute vec3 aRnd; varying vec2 vHaze;
         void main(){ float a = uTime * 0.055 + aRnd.x * 1.1; float R = 48.0 + aRnd.y * 26.0; vec3 c = vec3(cos(a) * R, 25.0 + aRnd.z * 13.0 + sin(uTime * 0.3 + aRnd.x * 20.0) * 2.0, sin(a) * R);
           float glide = smoothstep(-0.2, 0.5, sin(uTime * 0.5 + aRnd.y * 20.0)); float f = sin(uTime * 8.0 + aRnd.x * 60.0) * glide * 0.7 + 0.15; vec3 p = position; float ax = abs(p.x); p.y += ax * f + max(ax - 0.32, 0.0) * f * 0.5; 
-          vec2 d = vec2(-sin(a), cos(a)); vec3 w = c + vec3(p.x * d.y - p.z * d.x, p.y, -p.x * d.x - p.z * d.y); vW = w; gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0); }`,
-      fragmentShader: `${GLSL_COMMON}\nvarying vec3 vW; void main(){ gl_FragColor = vec4(applyFog(vec3(0.045, 0.05, 0.05), vW), 1.0); }`,
+          vec2 d = vec2(-sin(a), cos(a)); vec3 w = c + vec3(p.x * d.y - p.z * d.x, p.y, -p.x * d.x - p.z * d.y); vHaze = hazeAt(w); gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0); }`,
+      fragmentShader: `${GLSL_COMMON}\nvarying vec2 vHaze; void main(){ gl_FragColor = vec4(applyHaze(vec3(0.06, 0.08, 0.1), vHaze * 0.6), 1.0);${FINISH}}`,
     });
     const mesh = new THREE.Mesh(g, m);
     mesh.frustumCulled = false;
@@ -150,12 +153,11 @@ export class Life {
     g.instanceCount = count;
     const m = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, uniforms: { ...G },
-      vertexShader: `${GLSL_COMMON}\nattribute vec4 aAt; varying vec2 vU; varying float vR; varying vec3 vW;
-        void main(){ vec3 c = aAt.xyz; c.xz += vec2(sin(uTime * 0.05 + aAt.w * 30.0), cos(uTime * 0.04 + aAt.w * 20.0)) * 4.0; vec3 right = vec3(viewMatrix[0][0], 0.0, viewMatrix[2][0]); right = normalize(right);
-          vec3 w = c + right * position.x * (17.0 + aAt.w * 12.0) + vec3(0.0, position.y * (3.2 + aAt.w * 2.4), 0.0); vU = uv; vR = aAt.w; vW = w; gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0); }`,
-      fragmentShader: `${GLSL_COMMON}\nvarying vec2 vU; varying float vR; varying vec3 vW;
-        void main(){ vec2 q = vU * 2.0 - 1.0; float body = smoothstep(1.0, 0.1, length(q)); float n = wFbm(vU * vec2(3.0, 1.6) + vec2(uTime * 0.03 + vR * 20.0, vR * 9.0)); float d = distance(vW, cameraPosition);
-          float a = body * smoothstep(0.28, 0.8, n) * smoothstep(5.0, 17.0, d) * 0.3; float sun = pow(max(dot(normalize(vW - cameraPosition), uSunDir), 0.0), 4.0); gl_FragColor = vec4(mix(uFogColor, uFogSun, sun * 0.8) * 1.06, a); }`,
+      vertexShader: `${GLSL_COMMON}\nattribute vec4 aAt; varying vec2 vU; varying float vA;
+        void main(){ vec3 c = aAt.xyz; c.xz += vec2(sin(uTime * 0.05 + aAt.w * 30.0), cos(uTime * 0.04 + aAt.w * 20.0)) * 4.0; vec3 right = normalize(vec3(viewMatrix[0][0], 0.0, viewMatrix[2][0]));
+          vec3 w = c + right * position.x * (15.0 + aAt.w * 10.0) + vec3(0.0, position.y * (2.4 + aAt.w * 1.6), 0.0); vU = uv * 2.0 - 1.0; vA = smoothstep(8.0, 20.0, distance(c, cameraPosition)) * (0.16 + 0.12 * aAt.w); gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0); }`,
+      fragmentShader: `${GLSL_COMMON}\nvarying vec2 vU; varying float vA;
+        void main(){ float body = 1.0 - min(1.0, dot(vU, vU)); gl_FragColor = vec4(mix(uFogColor, uFogSun, 0.25), body * body * vA);${FINISH}}`,
     });
     const mesh = new THREE.Mesh(g, m);
     mesh.frustumCulled = false;

@@ -1,407 +1,253 @@
 import * as THREE from 'three';
-import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { Noise } from '../core/noise';
+import type { Rgb } from '../core/color';
 import { Rng } from '../core/rng';
-import { wild, wildDepth } from './shared';
-import { layerIndex, SURFACE_GLSL, surfaceUniforms, type SurfaceSet } from './surfaces';
+import { rgb } from './color';
+import { GLSL_SHARE } from './scatter';
+import { blend, dim } from './sculpt';
+import { wild } from './shared';
 
-export interface Place {
-  x: number;
-  y: number;
-  z: number;
-  scale: number;
-  turn: number;
-  tilt?: number;
-}
+export type FlowerKind = 'daisy' | 'knapweed' | 'poppy' | 'bell' | 'buttercup' | 'clover' | 'cowparsley';
 
-/** Collects triangles with colour, sway and a per-part random value. */
-export class PlantBuilder {
-  pos: number[] = [];
-  nor: number[] = [];
-  col: number[] = [];
-  /** x sway, y random threshold, z part id (1 = flower, 0 = green). */
-  info: number[] = [];
-  idx: number[] = [];
+const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+const UP = V(0, 1, 0);
 
-  strip(points: THREE.Vector3[], widths: number[], across: THREE.Vector3, colors: THREE.Color[], sway: number[], part = 0, rnd = 0, cup = 0): void {
-    const base = this.pos.length / 3;
-    const n = points.length;
-    const d = new THREE.Vector3();
-    const nn = new THREE.Vector3();
-    for (let i = 0; i < n; i++) {
-      d.subVectors(points[Math.min(n - 1, i + 1)], points[Math.max(0, i - 1)]).normalize();
-      nn.crossVectors(across, d).normalize();
-      if (nn.y < 0) nn.negate();
-      for (const s of [-1, 0, 1]) {
-        const p = points[i];
-        const w = widths[i];
-        const lift = Math.abs(s) * cup * w;
-        this.pos.push(p.x + across.x * s * w + nn.x * lift, p.y + across.y * s * w + nn.y * lift, p.z + across.z * s * w + nn.z * lift);
-        this.nor.push(nn.x - across.x * s * 0.35, nn.y + 0.3, nn.z - across.z * s * 0.35);
-        const c = colors[i];
-        const k = s === 0 ? 0.82 : 1;
-        this.col.push(c.r * k, c.g * k, c.b * k);
-        this.info.push(sway[i], rnd, part);
-      }
-      if (i) {
-        const a = base + (i - 1) * 3;
-        for (let q = 0; q < 2; q++) this.idx.push(a + q, a + q + 1, a + q + 3, a + q + 1, a + q + 4, a + q + 3);
-      }
+/** Assembles small plants from flat leaves, stars and beads. Colours are painted on the corners. */
+class PlantBuilder {
+  private readonly pos: number[] = [];
+  private readonly tint: number[] = [];
+  private readonly idx: number[] = [];
+
+  corner(p: THREE.Vector3, c: Rgb, sway: number): number {
+    this.pos.push(p.x, p.y, p.z);
+    this.tint.push(...c.map((v) => Math.sqrt(Math.min(1, v)) * 255), Math.min(1, sway) * 255);
+    return this.pos.length / 3 - 1;
+  }
+
+  face(...corners: number[]): void {
+    for (let i = 2; i < corners.length; i++) this.idx.push(corners[0], corners[i - 1], corners[i]);
+  }
+
+  /** A blade that bends over. `rise` is its height and `out` how far the tip leans. */
+  blade(foot: THREE.Vector3, turn: number, rise: number, out: number, width: number, root: Rgb, tip: Rgb, rows: number, flex = 1): void {
+    const dir = V(Math.cos(turn), 0, Math.sin(turn)), side = V(-dir.z, 0, dir.x);
+    let last: number[] = [];
+    for (let i = 0; i <= rows; i++) {
+      const t = i / rows, mid = foot.clone().addScaledVector(dir, out * t * t).addScaledVector(UP, rise * (t - 0.28 * t * t * Math.min(1, out / rise)));
+      const c = blend(root, tip, t), w = (width / 2) * (i === rows ? 0 : 1 - 0.35 * t), s = t * t * flex;
+      const now = i === rows ? [this.corner(mid, c, s)] : [this.corner(mid.clone().addScaledVector(side, w), c, s), this.corner(mid.clone().addScaledVector(side, -w), dim(c, 0.88), s)];
+      if (i) this.face(last[0], last[1], ...(now.length === 2 ? [now[1], now[0]] : now));
+      last = now;
     }
   }
 
-  dome(center: THREE.Vector3, radius: number, height: number, color: THREE.Color, sway: number, part = 1, rnd = 0, rings = 4, sides = 10): void {
-    const base = this.pos.length / 3;
-    for (let i = 0; i <= rings; i++) {
-      const a = (i / rings) * Math.PI * 0.5;
-      for (let j = 0; j <= sides; j++) {
-        const b = (j / sides) * Math.PI * 2;
-        const nx = Math.cos(b) * Math.cos(a), ny = Math.sin(a), nz = Math.sin(b) * Math.cos(a);
-        this.pos.push(center.x + nx * radius, center.y + ny * height, center.z + nz * radius);
-        this.nor.push(nx, ny + 0.2, nz);
-        const k = 0.7 + 0.3 * ny + ((i * 7 + j * 3) % 3) * 0.06;
-        this.col.push(color.r * k, color.g * k, color.b * k);
-        this.info.push(sway, rnd, part);
-        if (i && j) {
-          const q = base + i * (sides + 1) + j;
-          this.idx.push(q - 1, q, q - sides - 2, q, q - sides - 1, q - sides - 2);
-        }
-      }
+  /** Petals around a middle, tilted by `cup`. */
+  star(at: THREE.Vector3, petals: number, length: number, width: number, cup: number, inner: Rgb, outer: Rgb, sway: number, turn = 0): void {
+    const m = this.corner(at, inner, sway);
+    for (let i = 0; i < petals; i++) {
+      const a = (i / petals) * Math.PI * 2 + turn, d = V(Math.cos(a), 0, Math.sin(a)), s = V(-d.z, 0, d.x);
+      const p = (k: number, w: number) => at.clone().addScaledVector(d, length * k).addScaledVector(s, width * w).addScaledVector(UP, length * k * cup);
+      this.face(m, this.corner(p(0.62, 0.5), outer, sway), this.corner(p(1, 0), blend(outer, [1, 1, 1], 0.25), sway), this.corner(p(0.62, -0.5), dim(outer, 0.86), sway));
     }
   }
 
-  stem(points: THREE.Vector3[], r0: number, r1: number, color: THREE.Color, sway: number[], sides = 5, part = 0, rnd = 0): void {
-    const base = this.pos.length / 3;
-    const n = points.length;
-    points.forEach((p, i) => {
-      const r = r0 + (r1 - r0) * (i / (n - 1));
-      for (let j = 0; j <= sides; j++) {
-        const b = (j / sides) * Math.PI * 2;
-        this.pos.push(p.x + Math.cos(b) * r, p.y, p.z + Math.sin(b) * r);
-        this.nor.push(Math.cos(b), 0.25, Math.sin(b));
-        this.col.push(color.r, color.g, color.b);
-        this.info.push(sway[i], rnd, part);
-        if (i && j) {
-          const q = base + i * (sides + 1) + j;
-          this.idx.push(q - 1, q - sides - 2, q, q, q - sides - 2, q - sides - 1);
-        }
-      }
-    });
+  /** An eight-sided bead, lighter on top. */
+  bead(at: THREE.Vector3, r: number, h: number, color: Rgb, sway: number): void {
+    const top = this.corner(at.clone().addScaledVector(UP, h), blend(color, [1, 1, 1], 0.28), sway), low = this.corner(at.clone().addScaledVector(UP, -h * 0.5), dim(color, 0.6), sway);
+    const ring = Array.from({ length: 5 }, (_, i) => { const a = (i / 5) * Math.PI * 2; return this.corner(at.clone().add(V(Math.cos(a) * r, h * 0.15, Math.sin(a) * r)), i % 2 ? color : dim(color, 0.85), sway); });
+    ring.forEach((c, i) => { this.face(top, ring[(i + 1) % 5], c); this.face(low, c, ring[(i + 1) % 5]); });
+  }
+
+  /** A round-ended rod, for reed heads. */
+  spindle(at: THREE.Vector3, r: number, h: number, color: Rgb, sway: number): void {
+    const rows = [[0, 0.3], [0.08, 1], [0.92, 1], [1, 0.3]].map(([t, w]) => Array.from({ length: 6 }, (_, i) => { const a = (i / 6) * Math.PI * 2; return this.corner(at.clone().add(V(Math.cos(a) * r * w, h * t, Math.sin(a) * r * w)), dim(color, 0.7 + 0.3 * Math.sin(a) + 0.25 * t), sway); }));
+    for (let j = 1; j < rows.length; j++) for (let i = 0; i < 6; i++) this.face(rows[j - 1][i], rows[j][i], rows[j][(i + 1) % 6], rows[j - 1][(i + 1) % 6]);
   }
 
   build(): THREE.BufferGeometry {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
-    g.setAttribute('aInfo', new THREE.Float32BufferAttribute(this.info, 3));
+    g.setAttribute('aTint', new THREE.Uint8BufferAttribute(this.tint, 4, true));
     g.setIndex(this.idx);
     return g;
   }
 }
 
-const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
-const C = (c: THREE.ColorRepresentation) => new THREE.Color(c);
-
-export function fernGeometry(seed: number): THREE.BufferGeometry {
-  const rng = new Rng(seed);
-  const b = new PlantBuilder();
-  const fronds = 11;
-  for (let f = 0; f < fronds; f++) {
-    const a = (f / fronds) * Math.PI * 2 + rng.range(-0.25, 0.25);
-    const out = V(Math.cos(a), 0, Math.sin(a));
-    const side = V(-out.z, 0, out.x);
-    const L = rng.range(0.55, 0.85);
-    const rise = rng.range(0.42, 0.72);
-    const at = (t: number) => out.clone().multiplyScalar(t * L).setY(rise * Math.sin(t * 2.0) * 0.95 + 0.02 - t * t * 0.18);
-    const pts = Array.from({ length: 9 }, (_, i) => at(i / 8));
-    b.stem(pts, 0.007, 0.002, C('#59602c'), pts.map((_, i) => (i / 8) * 0.12), 3);
-    const pairs = 15;
-    for (let i = 1; i < pairs; i++) {
-      const t = i / pairs;
-      const p = at(t);
-      const len = 0.21 * Math.sin(Math.PI * Math.pow(t, 0.6)) * (1.05 - t * 0.35) + 0.01;
-      const c0 = C('#3c5a24').lerp(C('#88a448'), t * 0.7 + rng.range(0, 0.25));
-      for (const s of [-1, 1]) {
-        const dir = side.clone().multiplyScalar(s).addScaledVector(out, 0.35).setY(0.05 - t * 0.12).normalize();
-        const across = out.clone().addScaledVector(dir, -out.dot(dir)).normalize();
-        const q = [0, 0.55, 1].map((k) => p.clone().addScaledVector(dir, len * k).add(V(0, -k * k * len * 0.32, 0)));
-        b.strip(q, [0.017, 0.02, 0.001], across, q.map((_, k) => c0.clone().multiplyScalar(0.85 + k * 0.12)), q.map(() => t * 0.14), 0, 0, 0.1);
-      }
-    }
+/** A tuft of grass. Colour comes from the ground, so only the height is painted. */
+export function tuftGeometry(blades: number): THREE.BufferGeometry {
+  const rng = new Rng(4), b = new PlantBuilder();
+  for (let i = 0; i < blades; i++) {
+    const a = (i / blades) * Math.PI * 2 + rng.range(-0.5, 0.5), r = rng.range(0.03, 0.1);
+    b.blade(V(Math.cos(a) * r, -0.04, Math.sin(a) * r), a + rng.range(-0.6, 0.6), rng.range(0.75, 1.1), rng.range(0.16, 0.5), 0.12, [0, 0, 0], [1, 1, 1], blades > 3 ? 2 : 1);
   }
   return b.build();
 }
 
-export type FlowerKind = 'daisy' | 'knapweed' | 'poppy' | 'bell' | 'buttercup' | 'clover' | 'cowparsley';
-
-export function flowerGeometry(kind: FlowerKind, seed: number): THREE.BufferGeometry {
-  const rng = new Rng(seed);
-  const b = new PlantBuilder();
-  const green = C('#66803a');
-  const stems = { daisy: 3, knapweed: 3, poppy: 2, bell: 2, buttercup: 4, clover: 5, cowparsley: 1 }[kind];
-  const tall = { daisy: 0.5, knapweed: 0.55, poppy: 0.52, bell: 0.46, buttercup: 0.4, clover: 0.22, cowparsley: 0.85 }[kind];
-  for (let s = 0; s < stems; s++) {
-    const a = rng.range(0, 6.28);
-    const r = rng.range(0.01, 0.13);
-    const h = tall * rng.range(0.75, 1.15);
-    const lean = V(rng.gauss() * 0.08, 0, rng.gauss() * 0.08);
-    const foot = V(Math.cos(a) * r, 0, Math.sin(a) * r);
-    const pts = Array.from({ length: 6 }, (_, i) => foot.clone().add(V(lean.x * (i / 5) ** 2, (h * i) / 5, lean.z * (i / 5) ** 2)));
-    b.stem(pts, 0.006, 0.004, green, pts.map((p) => p.y * 0.3), 4);
-    for (let q = 0; q < (kind === 'clover' ? 3 : 4); q++) {
-      const la = rng.range(0, 6.28);
-      const p = pts[1 + (q % 3)];
-      const d = V(Math.cos(la), 0.5, Math.sin(la));
-      const L = kind === 'clover' ? 0.06 : rng.range(0.07, 0.14);
-      const lp = [0, 0.4, 0.8, 1].map((k) => p.clone().addScaledVector(d, L * k).add(V(0, -k * k * L * 0.4, 0)));
-      b.strip(lp, [0.004, 0.013, 0.009, 0.001], V(-d.z, 0, d.x).normalize(), lp.map(() => green), lp.map((v) => v.y * 0.3), 0, 0, 0.2);
-    }
-    const top = pts[5];
-    const sway = h * 0.3;
-    const petals = (n: number, len: number, wid: number, droop: number, color: THREE.Color, tipC: THREE.Color, up = 0.2) => {
-      for (let i = 0; i < n; i++) {
-        const pa = (i / n) * Math.PI * 2 + rng.range(-0.08, 0.08);
-        const d = V(Math.cos(pa), 0, Math.sin(pa));
-        const lp = [0, 0.35, 0.75, 1].map((k) => top.clone().addScaledVector(d, len * k).add(V(0, len * (up * k - droop * k * k), 0)));
-        b.strip(lp, [wid * 0.35, wid, wid * 0.95, wid * 0.3], V(-d.z, 0, d.x), [color, color, tipC, tipC], [sway, sway, sway, sway], 1, 0, 0.22);
-      }
-    };
-    if (kind === 'daisy') {
-      petals(15, 0.052, 0.008, 0.25, C('#e9e6da'), C('#fbf8ee'));
-      b.dome(top.clone().add(V(0, 0.001, 0)), 0.017, 0.012, C('#d79a1e'), sway);
-    } else if (kind === 'knapweed') {
-      b.dome(top.clone().add(V(0, -0.018, 0)), 0.016, 0.026, C('#4b4a2a'), sway);
-      petals(20, 0.036, 0.004, -0.5, C('#8d3f86'), C('#c676b8'), 0.5);
-      petals(12, 0.022, 0.004, -0.6, C('#7a3278'), C('#a95aa2'), 1.0);
-    } else if (kind === 'poppy') {
-      petals(4, 0.052, 0.036, -0.35, C('#8e1f14'), C('#cf4527'), 0.35);
-      b.dome(top.clone().add(V(0, 0.006, 0)), 0.012, 0.012, C('#1f1c22'), sway);
-    } else if (kind === 'buttercup') {
-      petals(5, 0.024, 0.012, -0.3, C('#d9a413'), C('#f3cf3a'), 0.45);
-      b.dome(top.clone().add(V(0, 0.002, 0)), 0.007, 0.007, C('#b98a16'), sway);
-    } else if (kind === 'clover') {
-      b.dome(top.clone().add(V(0, -0.012, 0)), 0.018, 0.028, C('#c9849c'), sway);
-      petals(10, 0.016, 0.004, -0.6, C('#c98aa2'), C('#e7bccb'), 1.4);
-    } else if (kind === 'bell') {
-      for (let i = 0; i < 6; i++) {
-        const p = pts[5].clone().lerp(pts[3], i / 7);
-        const pa = i * 2.4;
-        const c = p.clone().add(V(Math.cos(pa) * 0.028, -0.006, Math.sin(pa) * 0.028));
-        for (let q = 0; q < 5; q++) {
-          const qa = (q / 5) * 6.283;
-          const d = V(Math.cos(qa), 0, Math.sin(qa));
-          const lp = [0, 0.5, 1].map((k) => c.clone().addScaledVector(d, 0.006 + 0.011 * k * k).add(V(0, -0.032 * k, 0)));
-          b.strip(lp, [0.004, 0.008, 0.005], V(-d.z, 0, d.x), [C('#565aa8'), C('#6f74c4'), C('#9aa0de')], [sway, sway, sway], 1);
-        }
-      }
-    } else {
-      for (let i = 0; i < 9; i++) {
-        const ra = (i / 9) * 6.283;
-        const tip = top.clone().add(V(Math.cos(ra) * 0.1, 0.05 - (i % 2) * 0.015, Math.sin(ra) * 0.1));
-        b.stem([top, tip], 0.0025, 0.0015, green, [sway, sway], 3);
-        for (let q = 0; q < 6; q++) b.dome(tip.clone().add(V(rng.gauss() * 0.014, rng.range(0, 0.008), rng.gauss() * 0.014)), 0.008, 0.005, C('#f2efe2'), sway, 1, 0, 2, 5);
-      }
+export function fernGeometry(seed: number): THREE.BufferGeometry {
+  const rng = new Rng(seed), b = new PlantBuilder(), root = rgb('#2f6a35'), tip = rgb('#86c04f');
+  const fronds = 8;
+  for (let i = 0; i < fronds; i++) {
+    const a = (i / fronds) * Math.PI * 2 + rng.range(-0.2, 0.2), L = rng.range(0.55, 0.75), rise = rng.range(0.38, 0.55);
+    const d = V(Math.cos(a), 0, Math.sin(a)), s = V(-d.z, 0, d.x);
+    const mid = (t: number) => d.clone().multiplyScalar(L * t).addScaledVector(UP, rise * (1.9 * t - 1.55 * t * t));
+    // Leaflets are paired triangles that shrink toward the tip.
+    for (let q = 0; q < 6; q++) {
+      const t = 0.14 + q * 0.145, w = 0.2 * Math.sin((0.3 + t * 0.7) * Math.PI) + 0.03, c = blend(root, tip, t), sw = t * 0.5;
+      for (const k of [-1, 1]) b.face(b.corner(mid(t - 0.03), dim(c, 0.8), sw), b.corner(mid(t + 0.02).addScaledVector(s, w * k).addScaledVector(UP, -0.03), c, sw), b.corner(mid(Math.min(1, t + 0.15)), c, sw));
     }
   }
   return b.build();
 }
 
 export function reedGeometry(seed: number, cattail: boolean): THREE.BufferGeometry {
-  const rng = new Rng(seed);
-  const b = new PlantBuilder();
-  for (let i = 0; i < 16; i++) {
-    const a = rng.range(0, 6.28);
-    const r = Math.sqrt(rng.next()) * 0.3;
-    const h = rng.range(1.1, 2.1);
-    const lean = V(rng.gauss() * 0.16, 0, rng.gauss() * 0.16);
-    const foot = V(Math.cos(a) * r, -0.5, Math.sin(a) * r);
-    const head = cattail && i % 4 === 0;
-    const pts = Array.from({ length: 7 }, (_, k) => foot.clone().add(V(lean.x * (k / 6) ** 2, ((h + 0.5) * k) / 6, lean.z * (k / 6) ** 2)));
-    const c0 = C('#56652c').lerp(C('#8c8a44'), rng.next());
-    if (head) {
-      b.stem(pts, 0.011, 0.007, c0, pts.map((p) => Math.max(0, p.y) * 0.16), 5);
-      const t = pts[6];
-      b.stem([t.clone().add(V(0, -0.26, 0)), t.clone().add(V(0, -0.25, 0)), t.clone().add(V(0, -0.05, 0)), t.clone().add(V(0, -0.04, 0))].map((p, k) => p.add(V(0, 0, 0)).setY(p.y + k * 0.0001)), 0.028, 0.026, C('#59371f'), [h * 0.16, h * 0.16, h * 0.16, h * 0.16], 9);
-    } else {
-      const ta = rng.range(0, 6.28);
-      b.strip(pts, [0.018, 0.02, 0.02, 0.018, 0.015, 0.01, 0.001], V(Math.cos(ta), 0, Math.sin(ta)), pts.map((_, k) => c0.clone().lerp(C('#b3aa5e'), k / 9)), pts.map((p) => Math.max(0, p.y) * 0.17), 0, 0, 0.3);
-    }
+  const rng = new Rng(seed), b = new PlantBuilder(), root = rgb('#46703a'), tip = rgb('#b6c667');
+  for (let i = 0; i < 8; i++) {
+    const a = rng.range(0, 6.28), r = rng.range(0.02, 0.2);
+    b.blade(V(Math.cos(a) * r, -0.1, Math.sin(a) * r), rng.range(0, 6.28), rng.range(1.2, 1.9), rng.range(0.15, 0.6), 0.055, root, tip, 3, 0.5);
+  }
+  for (let i = 0; i < (cattail ? 3 : 0); i++) {
+    const a = i * 2.1, x = Math.cos(a) * 0.1, z = Math.sin(a) * 0.1, h = rng.range(1.5, 1.9);
+    b.blade(V(x, -0.1, z), a, h + 0.35, 0.02, 0.03, root, rgb('#c9b06a'), 2, 0.4);
+    b.spindle(V(x, h - 0.12, z), 0.04, 0.26, rgb('#8a5632'), 0.35);
   }
   return b.build();
 }
 
 export function lilyGeometry(seed: number): THREE.BufferGeometry {
-  const rng = new Rng(seed);
-  const b = new PlantBuilder();
-  for (let i = 0; i < 7; i++) {
-    const a = rng.range(0, 6.28);
-    const r = i ? rng.range(0.28, 0.85) : 0;
-    const c = V(Math.cos(a) * r, 0.012 + i * 0.003, Math.sin(a) * r);
-    const R = rng.range(0.15, 0.27);
-    const turn = rng.range(0, 6.28);
-    const color = C('#4d6b2e').lerp(C('#87963f'), rng.next());
-    const base = b.pos.length / 3;
-    const n = 26;
-    const rnd = rng.next();
-    for (let k = 0; k <= 3; k++) for (let j = 0; j <= n; j++) {
-      const q = turn + 0.16 + (j / n) * (Math.PI * 2 - 0.32);
-      const rr = (k / 3) * R * (1 + 0.025 * Math.sin(j * 1.7));
-      b.pos.push(c.x + Math.cos(q) * rr, c.y + (k === 3 ? 0.012 : 0) + Math.sin(j * 2.1) * 0.002 * k, c.z + Math.sin(q) * rr);
-      b.nor.push(Math.cos(q) * 0.1, 1, Math.sin(q) * 0.1);
-      const s = 0.75 + k * 0.1 + (j % 2) * 0.05;
-      b.col.push(color.r * s, color.g * s, color.b * s);
-      b.info.push(0, rnd, 0);
-      if (k && j) { const p = base + k * (n + 1) + j; b.idx.push(p - 1, p, p - n - 2, p, p - n - 1, p - n - 2); }
-    }
-    if (i === 1 || i === 4) {
-      for (let ring = 0; ring < 3; ring++) for (let p = 0; p < 9; p++) {
-        const pa = (p / 9) * 6.283 + ring * 0.35;
-        const d = V(Math.cos(pa), 0, Math.sin(pa));
-        const L = 0.1 - ring * 0.022;
-        const lp = [0, 0.4, 0.8, 1].map((k) => c.clone().add(V(0, 0.03, 0)).addScaledVector(d, L * k).add(V(0, L * k * (0.35 + ring * 0.5), 0)));
-        b.strip(lp, [0.008, 0.02, 0.016, 0.002], V(-d.z, 0, d.x), [C('#d99ab0'), C('#eec3cf'), C('#fbeef0'), C('#fff8f6')], [0, 0, 0, 0], 1, 0, 0.3);
-      }
-      b.dome(c.clone().add(V(0, 0.045, 0)), 0.014, 0.018, C('#e0aa35'), 0);
-    }
+  const rng = new Rng(seed), b = new PlantBuilder(), green = rgb('#4f9a4a'), rim = rgb('#8dc65a');
+  const pads: [number, number, number][] = [[0, 0, 0.3], [0.42, 0.16, 0.2], [-0.2, 0.42, 0.23]];
+  for (const [x, z, r] of pads) {
+    const m = b.corner(V(x, 0.012, z), green, 0), turn = rng.range(0, 6.28), n = 9;
+    const ring = Array.from({ length: n }, (_, i) => { const a = turn + 0.25 + (i / (n - 1)) * (Math.PI * 2 - 0.5); return b.corner(V(x + Math.cos(a) * r, 0.02, z + Math.sin(a) * r), i % 2 ? rim : green, 0); });
+    for (let i = 1; i < n; i++) b.face(m, ring[i], ring[i - 1]);
+  }
+  if (seed % 2) {
+    b.star(V(0.02, 0.05, 0.02), 7, 0.15, 0.07, 0.35, rgb('#f7c948'), rgb('#f5a8c6'), 0);
+    b.star(V(0.02, 0.07, 0.02), 6, 0.1, 0.055, 0.9, rgb('#f7c948'), rgb('#fbd3e1'), 0, 0.4);
   }
   return b.build();
 }
 
 export function mushroomGeometry(seed: number): THREE.BufferGeometry {
-  const rng = new Rng(seed);
-  const b = new PlantBuilder();
-  for (let i = 0; i < 6; i++) {
-    const a = rng.range(0, 6.28);
-    const r = rng.range(0, 0.16);
-    const h = rng.range(0.05, 0.13);
-    const p = V(Math.cos(a) * r, 0, Math.sin(a) * r);
-    b.stem([p, p.clone().add(V(0.004, h * 0.6, 0)), p.clone().add(V(0.006, h, 0))], 0.012, 0.008, C('#d8ccb0'), [0, 0, 0], 8);
-    b.dome(p.clone().add(V(0.006, h - 0.006, 0)), h * 0.42, h * 0.3, C('#9a5a30').lerp(C('#c98d4e'), rng.next()), 0, 0, 0, 6, 16);
+  const rng = new Rng(seed), b = new PlantBuilder(), cap = rgb(seed % 2 ? '#d9512f' : '#c98a4a');
+  for (let i = 0; i < 3; i++) {
+    const a = i * 2.2, x = Math.cos(a) * 0.09 * i, z = Math.sin(a) * 0.09 * i, h = rng.range(0.09, 0.15) * (1 - i * 0.2);
+    b.blade(V(x, -0.02, z), a, h + 0.03, 0.001, 0.05, rgb('#f0e6d0'), rgb('#f0e6d0'), 1, 0);
+    b.blade(V(x, -0.02, z), a + 1.57, h + 0.03, 0.001, 0.05, rgb('#e2d5ba'), rgb('#e2d5ba'), 1, 0);
+    b.bead(V(x, h, z), 0.07 * (1 - i * 0.18), 0.05, cap, 0);
   }
   return b.build();
 }
 
-/** Small plants share one material: coloured vertices, wind, and health-driven growth. */
-export function plantMaterial(options: { bloom?: boolean; persist?: number; stress?: THREE.ColorRepresentation; sway?: number } = {}) {
-  const { bloom = false, persist = 0.45, stress = '#a58d52', sway = 1 } = options;
-  const o = {
-    uniforms: { uPersist: { value: persist }, uStress: { value: C(stress) } },
-    vertexHead: 'attribute vec3 aInfo; uniform float uPersist; varying vec2 vPlant;',
-    vertex: /* glsl */ `
-      #ifdef USE_INSTANCING
-        vec3 rootP = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
-      #else
-        vec3 rootP = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
-      #endif
-      float hp = healthAt(rootP.xz);
-      float id = wHash(rootP.xz * 1.37);
-      float grown = smoothstep(id * (1.0 - uPersist) - 0.03, id * (1.0 - uPersist) + 0.16, hp - 0.02);
-      transformed *= mix(0.0, mix(0.72, 1.0, hp), grown);
-      vPlant = vec2(hp, id);`,
-    world: `float gs = gust(wPos.xz); wPos.xz += uWind.xy * uWind.z * aInfo.x * ${sway.toFixed(2)} * (gs * 1.4 + 0.3 * sin(uTime * 2.4 + rootP.x * 2.0 + aInfo.x * 6.0));
-      vec2 fp = wPos.xz - uPlayer.xz; float pr = smoothstep(0.6, 0.05, length(fp)) * step(abs(rootP.y - uPlayer.y), 1.0); wPos.xz += normalize(fp + 0.001) * pr * aInfo.x * 0.9;`,
-  };
-  const material = wild(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), {
-    ...o,
-    fragmentHead: 'uniform vec3 uStress; varying vec2 vPlant;',
-    color: `diffuseColor.rgb = mix(diffuseColor.rgb, uStress * (dot(diffuseColor.rgb, vec3(0.3, 0.6, 0.1)) * 2.2 + 0.05), (1.0 - vPlant.x) * ${bloom ? '0.35' : '0.75'});`,
-    normal: 'normal *= faceDirection; normal = normalize(mix(normal, (viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz, 0.45));',
-    light: 'vec3 eyeP = normalize(cameraPosition - vWild); outgoingLight += diffuseColor.rgb * uSunColor * (pow(max(dot(-eyeP, uSunDir), 0.0), 3.0) * 1.1 + 0.1);',
-  });
-  return { material, depth: wildDepth(o) };
-}
+const HEAD = { daisy: 0.42, knapweed: 0.5, poppy: 0.46, bell: 0.42, buttercup: 0.33, clover: 0.2, cowparsley: 0.82 };
 
-export function scatterMesh(geometry: THREE.BufferGeometry, material: THREE.Material, depth: THREE.Material | null, places: Place[], castShadow = false): THREE.InstancedMesh {
-  const mesh = new THREE.InstancedMesh(geometry, material, places.length);
-  const o = new THREE.Object3D();
-  places.forEach((p, i) => {
-    o.position.set(p.x, p.y, p.z);
-    o.rotation.set(p.tilt ?? 0, p.turn, 0);
-    o.scale.setScalar(p.scale);
-    o.updateMatrix();
-    mesh.setMatrixAt(i, o.matrix);
-  });
-  mesh.receiveShadow = true;
-  mesh.castShadow = castShadow;
-  if (depth) mesh.customDepthMaterial = depth as THREE.MeshDepthMaterial;
-  if (places.length) mesh.computeBoundingSphere();
-  return mesh;
-}
-
-export function rockGeometry(seed: number, detail: number, flat = 0.72): THREE.BufferGeometry {
-  const n = new Noise(seed);
-  const rng = new Rng(seed);
-  const raw = new THREE.IcosahedronGeometry(1, detail);
-  raw.deleteAttribute('uv');
-  raw.deleteAttribute('normal');
-  const g = mergeVertices(raw, 1e-4);
-  const p = g.attributes.position as THREE.BufferAttribute;
-  // Slice with random planes for broad faces, then roughen.
-  const planes = Array.from({ length: 11 }, () => ({ n: V(rng.gauss(), rng.gauss() * 0.7, rng.gauss()).normalize(), d: rng.range(0.62, 0.92) }));
-  const v = new THREE.Vector3();
-  for (let i = 0; i < p.count; i++) {
-    v.fromBufferAttribute(p, i);
-    for (const pl of planes) {
-      const over = v.dot(pl.n) - pl.d;
-      if (over > 0) v.addScaledVector(pl.n, -over * 0.9);
+/** Flowers are a little larger than life, so a meadow reads as colour from a distance. */
+export function flowerGeometry(kind: FlowerKind, seed: number): THREE.BufferGeometry {
+  const rng = new Rng(seed), b = new PlantBuilder(), green = rgb('#5f8f3c'), pale = rgb('#9cc158');
+  const stems = kind === 'cowparsley' ? 1 : kind === 'clover' ? 4 : 3;
+  for (let s = 0; s < stems; s++) {
+    const a = (s / stems) * 6.28 + rng.range(-0.5, 0.5), r = stems > 1 ? rng.range(0.06, 0.15) : 0, h = HEAD[kind] * rng.range(0.78, 1.12);
+    const foot = V(Math.cos(a) * r, -0.03, Math.sin(a) * r), lean = rng.range(0.02, 0.09);
+    b.blade(foot, a, h + 0.03, lean, 0.022, green, pale, 1, 0.5);
+    b.blade(foot, a + 1.9, h * 0.45, h * 0.34, 0.045, green, pale, 1, 0.25);
+    b.blade(foot, a - 1.7, h * 0.36, h * 0.4, 0.045, green, pale, 1, 0.25);
+    const top = foot.clone().add(V(Math.cos(a) * lean, h * (1 - 0.28 * Math.min(1, lean / h)), Math.sin(a) * lean)), w = 0.5;
+    if (kind === 'daisy') {
+      b.star(top, 8, 0.075, 0.042, 0.12, rgb('#f3ead2'), rgb('#fffaf0'), w);
+      b.bead(top.clone().add(V(0, 0.004, 0)), 0.024, 0.016, rgb('#f2b21f'), w);
+    } else if (kind === 'knapweed') {
+      b.bead(top.clone().add(V(0, -0.02, 0)), 0.024, 0.03, rgb('#56603a'), w);
+      b.star(top, 7, 0.062, 0.032, 0.75, rgb('#8c3f9a'), rgb('#c868c4'), w);
+      b.star(top.clone().add(V(0, 0.008, 0)), 5, 0.04, 0.026, 1.5, rgb('#7b3590'), rgb('#b557b6'), w, 0.5);
+    } else if (kind === 'poppy') {
+      b.star(top, 5, 0.085, 0.1, 0.62, rgb('#7e1712'), rgb('#ee4b2b'), w);
+      b.bead(top.clone().add(V(0, 0.012, 0)), 0.02, 0.018, rgb('#2b2330'), w);
+    } else if (kind === 'buttercup') {
+      b.star(top, 5, 0.052, 0.052, 0.5, rgb('#dd9a10'), rgb('#ffd838'), w);
+    } else if (kind === 'clover') {
+      b.bead(top, 0.032, 0.034, rgb('#e389ab'), w);
+    } else if (kind === 'bell') {
+      for (let i = 0; i < 4; i++) {
+        const q = top.clone().lerp(foot, i * 0.13), t = a + i * 2.3;
+        b.star(q.add(V(Math.cos(t) * 0.035, 0.012, Math.sin(t) * 0.035)), 4, 0.046, 0.04, -0.9, rgb('#4a55b8'), rgb('#7f8cf0'), w, t);
+      }
+    } else {
+      for (let i = 0; i < 7; i++) {
+        const t = i * 2.4, d = i ? 0.13 : 0, hub = top.clone().add(V(Math.cos(t) * d, i ? 0.03 : 0.06, Math.sin(t) * d));
+        b.star(hub, 5, 0.062, 0.06, 0.1, rgb('#dfe6c0'), rgb('#ffffff'), w, t);
+      }
     }
-    const k = 1 + n.fbm3(v.x * 1.4, v.y * 1.4, v.z * 1.4, 4) * 0.18 + n.fbm3(v.x * 6, v.y * 6, v.z * 6, 3) * 0.035;
-    p.setXYZ(i, v.x * k, v.y * k * flat, v.z * k);
   }
-  g.computeVertexNormals();
-  return g;
+  return b.build();
 }
 
-export function rockMaterial(surfaces: SurfaceSet, moss = 0.8, tint: THREE.ColorRepresentation = '#ffffff'): THREE.MeshStandardMaterial {
-  return wild(new THREE.MeshStandardMaterial({ color: tint, roughness: 0.92 }), {
-    uniforms: surfaceUniforms(surfaces),
-    fragmentHead: `${SURFACE_GLSL}
-      vec4 tri(sampler2DArray t, vec3 p, vec3 w, float id) { return texture(t, vec3(p.zy, id)) * w.x + texture(t, vec3(p.xz, id)) * w.y + texture(t, vec3(p.xy, id)) * w.z; }
-      vec3 rockN; float rockAo;`.replace('sampler2DArray t', 'highp sampler2DArray t'),
-    color: /* glsl */ `
-      vec3 rn = normalize(cross(dFdx(vWild), dFdy(vWild)));
-      vec3 rw = pow(abs(rn), vec3(3.0)); rw /= rw.x + rw.y + rw.z;
-      vec4 rc = tri(uSurfColor, vWild * 0.55, rw, ${layerIndex('rock')}.0); vec4 rnm = tri(uSurfNormal, vWild * 0.55, rw, ${layerIndex('rock')}.0);
-      rockN = rnm.xyz * 2.0 - 1.0; rockAo = rnm.a;
-      vec3 stone = rc.rgb * rc.rgb * 1.15;
-      vec4 mc = tri(uSurfColor, vWild * 0.6, rw, ${layerIndex('moss')}.0);
-      float cap = smoothstep(0.35, 0.85, rn.y + (wNoise(vWild.xz * 1.8) - 0.5) * 0.9) * ${moss.toFixed(2)};
-      diffuseColor.rgb *= mix(stone, mc.rgb * mc.rgb * 1.2, cap) * (0.5 + 0.6 * rockAo);`,
-    normal: `vec3 rwn = inverseTransformDirection(normal, viewMatrix); vec3 tx = normalize(cross(rwn, vec3(0.13, 0.98, 0.21))); vec3 ty = cross(rwn, tx); normal = normalize((viewMatrix * vec4(normalize(rwn + (tx * rockN.x + ty * rockN.y) * 0.8), 0.0)).xyz);`,
+export interface PlantLook {
+  /** Share that survives where the ground is unhealthy. */
+  persist?: number;
+  sway?: number;
+  /** Colour of a failing plant, and how strongly it shows. */
+  dry?: string;
+  /** Reach compared with other plants. Must match the layer. */
+  reach?: number;
+}
+
+const HEAD_GLSL = /* glsl */ `
+  attribute vec4 aPlace; attribute vec4 aSpin; attribute vec4 aTint;
+  uniform vec4 uPlant; uniform vec3 uDryLeaf; varying vec3 vTint;
+  ${GLSL_SHARE}`;
+
+/** Stands a plant in its place: smaller when far away, in thin company or on sick ground. */
+const stand = (shrink: string, wide: string) => /* glsl */ `
+  vec2 at = (modelMatrix * vec4(aPlace.xyz, 1.0)).xz;
+  float hp = healthAt(at);
+  float away = distance(at, uEye.xy) / (uEye.z * uPlant.w);
+  float left = shareAt(away);
+  float grow = smoothstep(1.0, 0.86, away) * (1.0 - smoothstep(left - 0.12, left, aSpin.z));
+  ${shrink}
+  vec3 q = position * aPlace.w * grow;
+  q.xz *= ${wide};
+  q.x += q.y * aSpin.w;
+  float ct = cos(aSpin.x), st = sin(aSpin.x);
+  transformed = vec3(q.x * ct + q.z * st, q.y, q.z * ct - q.x * st) + aPlace.xyz;`;
+
+const SWAY = /* glsl */ `
+  float bend = aTint.a * aPlace.w * uPlant.y;
+  wPos.xz += uWind.xy * uWind.z * bend * (gust(at) * 0.42 - 0.08 + 0.07 * sin(uTime * 2.4 + aSpin.y * 40.0));
+  vec2 off = wPos.xz - uPlayer.xz;
+  float near = length(off), push = smoothstep(0.8, 0.1, near) * step(abs(wPos.y - uPlayer.y), 1.6) * aTint.a;
+  wPos.xz += off / max(near, 0.05) * push * 0.34;
+  wPos.y -= push * 0.16;`;
+
+export function plantMaterial(o: PlantLook = {}): THREE.Material {
+  return wild(new THREE.MeshLambertMaterial({ side: THREE.DoubleSide }), {
+    normal: 'vec3(0.0, 1.0, 0.0)',
+    uniforms: { uPlant: { value: new THREE.Vector4(o.persist ?? 0.4, o.sway ?? 1, 0.85, o.reach ?? 1) }, uDryLeaf: { value: new THREE.Color(o.dry ?? '#b9994f') } },
+    vertexHead: HEAD_GLSL,
+    vertex: `${stand('grow *= smoothstep(aSpin.y, aSpin.y + 0.1, mix(uPlant.x, 1.0, hp) * 1.1);', '1.0')}
+      vec3 own = aTint.rgb * aTint.rgb;
+      vTint = mix(own, uDryLeaf * (0.35 + dot(own, vec3(0.5, 0.9, 0.3))), (1.0 - hp) * uPlant.z);`,
+    world: SWAY,
+    fragmentHead: 'varying vec3 vTint;',
+    // Up-facing light on both sides keeps thin leaves clean and bright.
+    color: 'diffuseColor.rgb = vTint;',
   });
 }
 
-/** A fallen log with a hollow end and bracket fungi, built from tubes. */
-export function logGeometry(seed: number, length: number, radius: number): THREE.BufferGeometry {
-  const n = new Noise(seed);
-  const rng = new Rng(seed);
-  const rows = 26, cols = 28;
-  const pos: number[] = [], uv: number[] = [], sway: number[] = [], idx: number[] = [];
-  for (let i = 0; i <= rows; i++) for (let j = 0; j <= cols; j++) {
-    const t = i / rows;
-    const a = (j / cols) * Math.PI * 2;
-    const r = radius * (1 - t * 0.28) * (1 + 0.12 * n.n2(Math.cos(a) * 1.3 + t * 3, Math.sin(a) * 1.3)) * (1 + 0.04 * Math.sin(a * 7 + t * 5));
-    pos.push((t - 0.5) * length + (i === 0 || i === rows ? n.n2(a * 2, i) * 0.12 : 0), Math.cos(a) * r + Math.sin(t * 3) * 0.05, Math.sin(a) * r);
-    uv.push((j / cols) * 2, t * length * 0.36);
-    sway.push(0);
-    if (i && j) { const p = i * (cols + 1) + j; idx.push(p - 1, p - cols - 2, p, p, p - cols - 2, p - cols - 1); }
-  }
-  for (const end of [0, rows]) {
-    const c = pos.length / 3;
-    pos.push(((end / rows) - 0.5) * length * 0.94, Math.sin((end / rows) * 3) * 0.05, 0);
-    uv.push(0.5, 0.5);
-    sway.push(0);
-    for (let j = 0; j < cols; j++) { const p = end * (cols + 1) + j; if (end) idx.push(c, p + 1, p); else idx.push(c, p, p + 1); }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  g.setAttribute('aSway', new THREE.Float32BufferAttribute(sway, 1));
-  g.setIndex(idx);
-  g.computeVertexNormals();
-  g.userData.seed = rng.next();
-  return g;
+/** Grass takes its colour from the ground it stands on. */
+export function grassMaterial(ground: Record<string, THREE.IUniform>, world: number, look: { tip: string; dryTip: string; dryScale: number; dryCover: number; overPaths: boolean }): THREE.Material {
+  return wild(new THREE.MeshLambertMaterial({ side: THREE.DoubleSide }), {
+    normal: 'vec3(0.0, 1.0, 0.0)',
+    uniforms: { ...ground, uPlant: { value: new THREE.Vector4(look.dryCover, 0.75, look.dryScale, 1) }, uDryLeaf: { value: new THREE.Color(look.dryTip) }, uTip: { value: new THREE.Color(look.tip) } },
+    vertexHead: `${HEAD_GLSL} uniform sampler2D uControl; uniform vec3 uBase; uniform vec3 uOver; uniform vec3 uDry; uniform vec3 uTip;`,
+    vertex: `${stand(
+      `vec4 ctl = texture2D(uControl, at / ${world.toFixed(1)} + 0.5);
+      grow *= smoothstep(aSpin.y, aSpin.y + 0.12, mix(uPlant.x, 1.0, ${look.overPaths ? 'smoothstep(0.35, 0.95, hp)' : 'hp'}) * 1.12) * mix(uPlant.z, 1.0, smoothstep(0.1, 0.9, hp));`,
+      '(1.0 + 0.7 * smoothstep(0.2, 1.0, away)) * uEye.w * mix(1.5, 1.0, hp)',
+    )}
+      vec3 soil = mix(mix(uDry, uOver, 0.0), mix(uBase, uOver, smoothstep(0.36, 0.64, ctl.g)), smoothstep(0.1, 0.85, hp));
+      vec3 tip = mix(uDryLeaf, uTip, hp) * (0.86 + 0.28 * aSpin.y);
+      vTint = mix(soil * 0.94, mix(soil * 1.16, tip, 0.62), aTint.r * aTint.r) * mix(0.62, 1.0, ctl.a);`,
+    world: SWAY,
+    fragmentHead: 'varying vec3 vTint;',
+    color: 'diffuseColor.rgb = vTint;',
+  });
 }
-
-export { mergeGeometries };

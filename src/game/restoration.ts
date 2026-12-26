@@ -131,7 +131,7 @@ export class Restoration {
   private photo(share: number): string {
     this.frame(share);
     this.world.camera.updateMatrixWorld();
-    return this.s.engine.capture(880, 495, 0.8, true);
+    return this.s.engine.capture(880, 495, 0.8);
   }
 
   leave(): void {

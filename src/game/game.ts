@@ -104,6 +104,7 @@ export class Game {
       await this.s.engine.fade(0, seconds);
       await work();
       await wait(60);
+      await this.s.engine.warm();
       void this.s.engine.fade(1, seconds * 1.6);
     } finally {
       this.busy = false;
@@ -132,7 +133,7 @@ export class Game {
   }
 
   private async figure(): Promise<Avatar> {
-    if (!this.avatar) this.avatar = new Avatar(this.s.saves.data.avatar ?? DEFAULT_AVATAR);
+    if (!this.avatar) this.avatar = new Avatar(this.s.saves.data.avatar ?? DEFAULT_AVATAR, this.s.engine.quality.figure);
     await this.avatar.ready;
     return this.avatar;
   }
@@ -176,7 +177,7 @@ export class Game {
       map: started ? () => void this.toMap() : null,
       start: () => void this.begin(),
     }));
-    void s.engine.fade(1, 1.1);
+    void s.engine.warm().then(() => s.engine.fade(1, 1.1));
   }
 
   private async toMenu(): Promise<void> {
@@ -395,7 +396,7 @@ export class Game {
     world.camera.updateProjectionMatrix();
     world.focus.set(start.x, 0, start.z - 12);
     // The screen is faded out, so brighten only the copy.
-    return this.s.engine.capture(1024, 630, 0.8, true);
+    return this.s.engine.capture(1024, 630, 0.8);
   }
 
   private async restore(def: InvestigationDef, decision: Decision): Promise<void> {

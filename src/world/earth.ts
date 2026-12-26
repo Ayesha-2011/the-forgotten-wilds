@@ -5,8 +5,7 @@ import { lerp, smoothstep, type Noise } from '../core/noise';
 import { Rng } from '../core/rng';
 import type { Terrain } from '../render/terrain';
 
-/** Cut and eroded ground, modelled finely enough to look at up close. */
-
+/** Cut and eroded ground, for the clues the player looks at up close. */
 
 /** Builds a grid from a function of two shares. The function returns a point and its colour. */
 function sheet(nu: number, nv: number, at: (u: number, v: number) => [THREE.Vector3, Rgb]): THREE.BufferGeometry {
@@ -23,7 +22,7 @@ function sheet(nu: number, nv: number, at: (u: number, v: number) => [THREE.Vect
   return g;
 }
 
-const TOP = rgb('#5d4e3d'), BROWN = rgb('#978368'), DEEP = rgb('#7f6d57'), LIME = rgb('#f4e9cb'), TURF = rgb('#8d9a58');
+const TOP = rgb('#6b4f38'), BROWN = rgb('#b98a5e'), DEEP = rgb('#94694a'), LIME = rgb('#fff2d2'), TURF = rgb('#9a9a45');
 
 /** The walls and floor of a square pit. Pale lime bands sit near the top of the brown soil. */
 export function pitGeometry(terrain: Terrain, px: number, pz: number, turn: number): { walls: THREE.BufferGeometry; floor: number; rim: number; onWall: (u: number, depth: number) => THREE.Vector3 } {
@@ -64,7 +63,7 @@ export function pitGeometry(terrain: Terrain, px: number, pz: number, turn: numb
     const band = Math.max(smoothstep(0.045, 0.02, Math.abs(w - 0.25)), smoothstep(0.03, 0.012, Math.abs(w - 0.4)) * 0.85, smoothstep(0.02, 0.008, Math.abs(w - 0.5)) * 0.5);
     return mix(c, LIME, Math.min(1, band * grit));
   };
-  const walls = sheet(260, 120, (u, v) => {
+  const walls = sheet(140, 72, (u, v) => {
     if (v < 0.72) {
       const depth = (1 - v / 0.72) * deepest;
       return [wall(u, depth), colour(u, depth)];
@@ -97,7 +96,7 @@ export function bankGeometry(n: Noise): Bank {
     const z = 0.35 - 0.62 * up * e + hollow * e + n.n3(x * 1.4, y * 1.7, 1) * 0.16 + n.n3(x * 5, y * 6, 5) * 0.05 + n.n3(x * 19, y * 23, 9) * 0.014 - (1 - e) * 0.3;
     return new THREE.Vector3(x, y, z + out);
   };
-  const geometry = sheet(300, 170, (u, v) => {
+  const geometry = sheet(130, 76, (u, v) => {
     const x = (u - 0.5) * 2 * HALF;
     if (v < 0.56) {
       const up = v / 0.56, q = face(x, up);
@@ -122,7 +121,7 @@ export function basinGeometry(terrain: Terrain, px: number, pz: number): { geome
   const lip = terrain.height(px + 1.95, pz) - here;
   const floor = (r: number) => 0.06 + (lip - 0.05) * smoothstep(0.28, 1.12, r) ** 1.35;
   const SAND = rgb('#c9bb98');
-  const geometry = sheet(140, 60, (u, v) => {
+  const geometry = sheet(76, 32, (u, v) => {
     const a = u * Math.PI * 2, r = v * 2.1;
     const x = Math.cos(a) * r, z = Math.sin(a) * r;
     const inside = floor(Math.min(r, 1.3)) + 0.02 * n.n2(x * 3, z * 3);
@@ -137,7 +136,7 @@ export function rootGeometry(points: THREE.Vector3[], radius: number, seed: numb
   const curve = new THREE.CatmullRomCurve3(points);
   const rng = new Rng(seed);
   const phase = rng.range(0, 6);
-  const g = new THREE.TubeGeometry(curve, Math.max(14, points.length * 12), radius, radius > 0.02 ? 16 : 7);
+  const g = new THREE.TubeGeometry(curve, points.length > 5 ? 22 : 8, radius, radius > 0.02 ? 10 : radius > 0.007 ? 6 : 4);
   const p = g.attributes.position, uv = g.attributes.uv;
   const c = new THREE.Vector3();
   for (let i = 0; i < p.count; i++) {
@@ -148,6 +147,5 @@ export function rootGeometry(points: THREE.Vector3[], radius: number, seed: numb
     uv.setXY(i, uv.getY(i) * 1.2, t * 1.6);
   }
   g.computeVertexNormals();
-  g.setAttribute('aSway', new THREE.Float32BufferAttribute(new Float32Array(p.count), 1));
   return g;
 }

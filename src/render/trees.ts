@@ -1,340 +1,204 @@
 import * as THREE from 'three';
+import type { Rgb } from '../core/color';
 import { Rng } from '../core/rng';
-import { foliageTexture } from './foliage-textures';
-import { G, wild, wildDepth } from './shared';
-import { layerIndex, SURFACE_GLSL, surfaceUniforms, type SurfaceSet } from './surfaces';
+import { rgb } from './color';
+import type { LeafCell } from './leaves';
+import { blend, dim, Sculpt } from './sculpt';
 
-/** Grows a tree from a few numbers: trunk, then branches on branches, then leaf cards. */
+export type TreeKind = 'willow' | 'oak' | 'birch' | 'alder' | 'pine' | 'shrub' | 'snag';
+
 export interface TreeSpec {
-  leaf: 'oak' | 'birch' | 'alder' | 'shrub' | 'willow' | 'pine';
-  bark: 'bark' | 'birch';
-  height: number;
+  /** Trunk radius at chest height. */
   radius: number;
-  /** Children per level. */
-  children: number[];
-  /** Branch angle from the parent, per level, in radians. */
-  angle: number[];
-  /** Child length relative to the parent, per level. */
-  ratio: number[];
-  gnarl: number;
-  /** Positive reaches for light, negative droops. */
-  lift: number;
-  /** First branch height on the trunk, 0..1. */
-  clear: number;
-  leafSize: number;
-  leavesPerTwig: number;
-  flare: number;
-  roots: number;
-  lean?: number;
-  tint: [THREE.ColorRepresentation, THREE.ColorRepresentation];
-  /** Leaf colour and share lost when the tree is under stress. */
-  stress: { tint: THREE.ColorRepresentation; loss: number };
+  /** Leaf colours in the shade and in the sun, and when the tree is failing. */
+  leaf: [string, string];
+  dry: string;
+  /** Share of the leaves lost to stress. */
+  loss: number;
+  bark: string;
 }
 
-export const TREES = {
-  willow: {
-    leaf: 'willow', bark: 'bark', height: 8.6, radius: 0.42, children: [8, 6, 0], angle: [0.85, 0.75, 0.4], ratio: [0.62, 0.55, 0.4], gnarl: 0.2, lift: 0.045, clear: 0.34,
-    leafSize: 2.7, leavesPerTwig: 9, flare: 1.5, roots: 5, lean: 0.12, tint: ['#637c46', '#94a568'], stress: { tint: '#a98a55', loss: 0.62 },
-  },
-  oak: {
-    leaf: 'oak', bark: 'bark', height: 10.5, radius: 0.5, children: [8, 6, 4], angle: [0.95, 0.8, 0.7], ratio: [0.6, 0.55, 0.45], gnarl: 0.3, lift: 0.035, clear: 0.32,
-    leafSize: 1.35, leavesPerTwig: 5, flare: 1.8, roots: 7, tint: ['#4f6a38', '#80904f'], stress: { tint: '#c6b95a', loss: 0.38 },
-  },
-  birch: {
-    leaf: 'birch', bark: 'birch', height: 11, radius: 0.2, children: [13, 5, 0], angle: [0.75, 0.7, 0.5], ratio: [0.36, 0.5, 0.4], gnarl: 0.12, lift: 0.02, clear: 0.36,
-    leafSize: 1.15, leavesPerTwig: 6, flare: 0.7, roots: 3, lean: 0.05, tint: ['#587040', '#7f8f58'], stress: { tint: '#b79a4c', loss: 0.5 },
-  },
-  alder: {
-    leaf: 'alder', bark: 'bark', height: 8.4, radius: 0.26, children: [11, 5, 0], angle: [0.95, 0.75, 0.5], ratio: [0.42, 0.5, 0.4], gnarl: 0.2, lift: 0.03, clear: 0.25,
-    leafSize: 1.3, leavesPerTwig: 6, flare: 1.3, roots: 6, lean: 0.08, tint: ['#4d6e3a', '#7d9152'], stress: { tint: '#8d8347', loss: 0.42 },
-  },
-  pine: {
-    leaf: 'pine', bark: 'bark', height: 15, radius: 0.3, children: [64, 0], angle: [1.5, 0.7], ratio: [0.25, 0.4], gnarl: 0.05, lift: -0.012, clear: 0.14,
-    leafSize: 1.5, leavesPerTwig: 5, flare: 0.8, roots: 4, tint: ['#3d5a3c', '#5e7a4e'], stress: { tint: '#7c7a48', loss: 0.2 },
-  },
-  shrub: {
-    leaf: 'shrub', bark: 'bark', height: 1.7, radius: 0.06, children: [9, 4, 0], angle: [0.8, 0.7, 0.4], ratio: [0.7, 0.55, 0.4], gnarl: 0.3, lift: 0.06, clear: 0.05,
-    leafSize: 0.5, leavesPerTwig: 7, flare: 0.4, roots: 0, tint: ['#5b6447', '#878a61'], stress: { tint: '#a08a4c', loss: 0.55 },
-  },
-  snag: {
-    leaf: 'alder', bark: 'bark', height: 6.4, radius: 0.24, children: [7, 3, 0], angle: [1.05, 0.8, 0.5], ratio: [0.4, 0.45, 0.4], gnarl: 0.4, lift: 0.0, clear: 0.35,
-    leafSize: 0, leavesPerTwig: 0, flare: 1.4, roots: 6, lean: 0.2, tint: ['#777777', '#777777'], stress: { tint: '#777777', loss: 0 },
-  },
-} satisfies Record<string, TreeSpec>;
-export type TreeKind = keyof typeof TREES;
+export const TREES: Record<TreeKind, TreeSpec> = {
+  willow: { radius: 0.4, leaf: ['#3f6f38', '#8fb85a'], dry: '#b98d3f', loss: 0.62, bark: '#7a5f46' },
+  oak: { radius: 0.46, leaf: ['#3f7434', '#8fc04e'], dry: '#cfae45', loss: 0.42, bark: '#72563f' },
+  birch: { radius: 0.18, leaf: ['#4f8440', '#a5c862'], dry: '#c99a3a', loss: 0.5, bark: '#eee9dc' },
+  alder: { radius: 0.24, leaf: ['#35694a', '#7db35c'], dry: '#a3924a', loss: 0.45, bark: '#66543f' },
+  pine: { radius: 0.27, leaf: ['#23523f', '#5a9560'], dry: '#8b7f45', loss: 0.2, bark: '#7a5237' },
+  shrub: { radius: 0.06, leaf: ['#4a7d3a', '#93bd55'], dry: '#b39547', loss: 0.5, bark: '#6d553d' },
+  snag: { radius: 0.24, leaf: ['#000000', '#000000'], dry: '#000000', loss: 0, bark: '#9a8c7a' },
+};
 
-export interface TreeGeometry {
-  wood: THREE.BufferGeometry;
-  leaves: THREE.BufferGeometry | null;
-  spread: number;
-}
+type P = [number, number, number];
 
-export function growTree(spec: TreeSpec, seed: number, detail = 1): TreeGeometry {
-  const rng = new Rng(seed);
-  const w = { pos: [] as number[], nor: [] as number[], uv: [] as number[], sway: [] as number[], idx: [] as number[] };
-  const l = { pos: [] as number[], nor: [] as number[], uv: [] as number[], sway: [] as number[], center: [] as number[], rnd: [] as number[], idx: [] as number[] };
-  const H = spec.height;
-  const up = new THREE.Vector3(0, 1, 0);
-  let spread = 0;
+/**
+ * Builds one tree. `detail` 0 is for far woods, 1 and 2 for trees the player walks among.
+ * `leaves` is how thickly it is dressed with leafy twigs. At 0 the crown is a smooth shape.
+ */
+export function treeModel(kind: TreeKind, seed: number, detail: 0 | 1 | 2, leaves = 0): Sculpt {
+  const spec = TREES[kind], rng = new Rng(seed * 131 + kind.length * 17), s = new Sculpt();
+  const bark = rgb(spec.bark), dark = rgb(spec.leaf[0]), light = rgb(spec.leaf[1]), dry = rgb(spec.dry);
+  const far = detail === 0, ball = far ? 1 : detail + 1;
+  const r = spec.radius, dressed = leaves > 0;
 
-  type Node = { p: THREE.Vector3; d: THREE.Vector3; r: number; s: number };
-
-  const branch = (level: number, origin: THREE.Vector3, dir: THREE.Vector3, length: number, radius: number, swayBase: number) => {
-    const isTrunk = level === 0;
-    const final = level >= spec.children.length - 1 || spec.children[level] === 0;
-    const sections = Math.max(3, Math.round((isTrunk ? 22 : level === 1 ? 11 : 6) * (0.4 + 0.6 * detail)));
-    const sides = Math.max(4, Math.round((isTrunk ? 26 : level === 1 ? 10 : 5) * (0.35 + 0.65 * detail)));
-    const d = dir.clone().normalize();
-    const p = origin.clone();
-    const nodes: Node[] = [];
-    const step = length / sections;
-    for (let i = 0; i <= sections; i++) {
-      const t = i / sections;
-      const taper = isTrunk ? 1 - t * 0.78 : 1 - t * 0.82;
-      const flare = isTrunk ? 1 + spec.flare * Math.exp(-t * length * 2.1) : 1;
-      nodes.push({ p: p.clone(), d: d.clone(), r: Math.max(0.004, radius * taper * flare), s: swayBase + (isTrunk ? t * t * 0.12 : t * 0.22 * (level + 0.5)) });
-      const g = spec.gnarl * (isTrunk ? 0.35 : 1);
-      d.x += rng.gauss() * g * 0.32;
-      d.z += rng.gauss() * g * 0.32;
-      d.y += (isTrunk ? 0.05 : spec.lift * (level === 1 ? 1.6 : 1)) + rng.gauss() * g * 0.16;
-      if (spec.leaf === 'willow' && level >= 1) d.y -= t * 0.16 * level;
-      d.normalize();
-      p.addScaledVector(d, step);
-      spread = Math.max(spread, Math.hypot(p.x, p.z));
-    }
-
-    // Tube
-    const base = w.pos.length / 3;
-    const ref = Math.abs(nodes[0].d.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : up;
-    const side = new THREE.Vector3().crossVectors(nodes[0].d, ref).normalize();
-    const lobes = Array.from({ length: spec.roots }, (_, i) => (i / Math.max(1, spec.roots)) * Math.PI * 2 + rng.range(-0.3, 0.3));
-    let along = 0;
-    nodes.forEach((n, i) => {
-      side.addScaledVector(n.d, -side.dot(n.d)).normalize();
-      const other = new THREE.Vector3().crossVectors(n.d, side);
-      if (i) along += step;
-      for (let j = 0; j <= sides; j++) {
-        const a = (j / sides) * Math.PI * 2;
-        let r = n.r;
-        if (isTrunk) {
-          // Buttress roots at the foot, gentle fluting above.
-          const foot = Math.exp(-along * 1.7);
-          for (const lobe of lobes) r += n.r * 0.75 * foot * Math.pow(Math.max(0, Math.cos(a - lobe)), 9);
-          r *= 1 + 0.05 * Math.sin(a * 5 + along * 1.3) + 0.035 * Math.sin(a * 9 - along * 2.1);
-        }
-        const nx = Math.cos(a), ny = Math.sin(a);
-        w.pos.push(n.p.x + (side.x * nx + other.x * ny) * r, n.p.y + (side.y * nx + other.y * ny) * r - (isTrunk && i === 0 ? 0.35 : 0), n.p.z + (side.z * nx + other.z * ny) * r);
-        w.nor.push(side.x * nx + other.x * ny, side.y * nx + other.y * ny, side.z * nx + other.z * ny);
-        w.uv.push((j / sides) * Math.max(1, Math.round(radius * 7)), along * 0.52);
-        w.sway.push(n.s);
+  const trunk = (top: P, lean: number, taper: number, sides = far ? 5 : 9): P[] => {
+    const rows = far ? 2 : 7;
+    const points = Array.from({ length: rows + 1 }, (_, i): P => { const t = i / rows; return [top[0] * t ** 1.6 + Math.sin(t * 3) * lean, top[1] * t - (i ? 0 : 0.25), top[2] * t ** 1.6]; });
+    // The foot flares into the ground.
+    s.limb(points, points.map((_, i) => r * (1 - (1 - taper) * (i / rows)) * (1 + 0.75 * Math.exp(-(i / rows) * 9))), sides, (i, j) => dim(bark, 0.7 + 0.3 * Math.min(1, (i / rows) * 3) + ((j * 7) % 4) * 0.03));
+    return points;
+  };
+  const branch = (from: P, to: P, thick: number) => {
+    if (far) return;
+    const mid: P = [from[0] * 0.45 + to[0] * 0.55, from[1] * 0.62 + to[1] * 0.38, from[2] * 0.45 + to[2] * 0.55];
+    s.limb([from, mid, to], [thick, thick * 0.7, thick * 0.3], 6, (_i, j) => dim(bark, 0.85 + (j % 3) * 0.05));
+  };
+  const crowns: { at: P; size: number; high: number; low: number; squash: number; shade: number; rnd: number }[] = [];
+  /** A cloud of leaves, darker below and brighter toward the top of the tree. */
+  const crown = (at: P, size: number, low: number, high: number, squash = 0.84) => {
+    const shade = rng.range(-0.08, 0.08), rnd = rng.next();
+    crowns.push({ at, size, high, low, squash, shade, rnd });
+    const inner = dressed ? 0.86 : 1;
+    const tone = (up: number, y: number): Rgb => dim(blend(dark, light, 0.42 * (up * 0.5 + 0.5) + 0.58 * ((y - low) / (high - low)) + shade), dressed ? 0.74 : 1);
+    s.blob(at, [size * inner, size * squash * inner, size * inner], ball, rng.int(1, 1e6), 0.07, tone, { dry: blend(dry, dim(dry, 0.72), rnd), loss: spec.loss, sway: 0.05 + at[1] * 0.018, rnd });
+  };
+  /** Covers the crowns with twigs, leaving out those that would hide inside a neighbour. */
+  const dress = (cell: LeafCell, size: number, thick: number) => {
+    if (!dressed) return;
+    const heart: P = [0, 0, 0];
+    for (const c of crowns) c.at.forEach((v, i) => (heart[i] += v / crowns.length));
+    const d = new THREE.Vector3(), n = new THREE.Vector3(), u = new THREE.Vector3(), v = new THREE.Vector3(), face = new THREE.Vector3();
+    for (const c of crowns) {
+      const count = Math.round((12.6 * c.size * c.size * thick * leaves) / (size * size));
+      for (let i = 0; i < count; i++) {
+        const y = 1 - (1.72 * (i + 0.5)) / count, ring = Math.sqrt(Math.max(0, 1 - y * y)), a = i * 2.39996 + c.rnd * 6;
+        d.set(Math.cos(a) * ring, y, Math.sin(a) * ring);
+        const k = c.size * rng.range(0.9, 1.06), at: P = [c.at[0] + d.x * k, c.at[1] + d.y * k * c.squash, c.at[2] + d.z * k];
+        if (crowns.some((o) => o !== c && Math.hypot(at[0] - o.at[0], (at[1] - o.at[1]) / o.squash, at[2] - o.at[2]) < o.size * 0.82)) continue;
+        n.set(d.x + rng.gauss() * 0.42, d.y + rng.gauss() * 0.42, d.z + rng.gauss() * 0.42).normalize();
+        u.set(rng.gauss(), rng.gauss(), rng.gauss()).cross(n).normalize();
+        v.crossVectors(n, u);
+        const w = size * rng.range(0.85, 1.3), rnd = rng.next();
+        face.set(at[0] - heart[0], at[1] - heart[1], at[2] - heart[2]).normalize().multiplyScalar(0.55).add(d);
+        const lit = 0.4 * (d.y * 0.5 + 0.5) + 0.6 * ((at[1] - c.low) / (c.high - c.low)) + c.shade + rng.range(-0.1, 0.16), tone = blend(dark, light, lit + 0.08), old = blend(dry, dim(dry, 0.68), rnd);
+        s.card([at[0] - (v.x * w) / 2, at[1] - (v.y * w) / 2, at[2] - (v.z * w) / 2], [u.x * w, u.y * w, u.z * w], [v.x * w, v.y * w, v.z * w], cell, at, tone, tone, { dry: old, loss: spec.loss * 1.25, sway: 0.06 + at[1] * 0.02, rnd, facing: [face.x, face.y, face.z] });
       }
-    });
-    for (let i = 0; i < sections; i++) {
-      for (let j = 0; j < sides; j++) {
-        const a = base + i * (sides + 1) + j;
-        const b = a + sides + 1;
-        w.idx.push(a, b, a + 1, b, b + 1, a + 1);
-      }
-    }
-
-    const at = (t: number): Node => {
-      const f = t * sections;
-      const i = Math.min(sections - 1, Math.floor(f));
-      const k = f - i;
-      const a = nodes[i], b = nodes[i + 1];
-      return { p: a.p.clone().lerp(b.p, k), d: a.d.clone().lerp(b.d, k).normalize(), r: a.r + (b.r - a.r) * k, s: a.s + (b.s - a.s) * k };
-    };
-
-    if (!final) {
-      const count = Math.max(2, Math.round(spec.children[level] * (0.55 + 0.45 * detail)));
-      const spin = rng.range(0, 6.28);
-      for (let c = 0; c < count; c++) {
-        const t = isTrunk ? spec.clear + (0.98 - spec.clear) * ((c + rng.next() * 0.7) / count) : 0.25 + 0.72 * ((c + rng.next() * 0.6) / count);
-        const n = at(Math.min(0.99, t));
-        const a = spin + c * 2.39996 + rng.range(-0.35, 0.35);
-        const s1 = new THREE.Vector3().crossVectors(n.d, Math.abs(n.d.y) > 0.92 ? new THREE.Vector3(1, 0, 0) : up).normalize();
-        const s2 = new THREE.Vector3().crossVectors(n.d, s1);
-        const angle = spec.angle[level] * rng.range(0.8, 1.15) * (isTrunk ? 1.12 - t * 0.42 : 1);
-        const cd = n.d.clone().multiplyScalar(Math.cos(angle)).addScaledVector(s1, Math.cos(a) * Math.sin(angle)).addScaledVector(s2, Math.sin(a) * Math.sin(angle));
-        const shape = isTrunk ? (spec.leaf === 'pine' ? 1.22 - t : 0.55 + 0.75 * Math.sin(Math.PI * Math.min(1, (t - spec.clear) / (1 - spec.clear) * 0.8 + 0.2))) : 1 - t * 0.4;
-        branch(level + 1, n.p, cd, length * spec.ratio[level] * shape * rng.range(0.85, 1.15), n.r * (isTrunk ? 0.46 : 0.6), n.s);
-      }
-    }
-    if (level > 0 && spec.leavesPerTwig && (final || level >= spec.children.length - 2)) {
-      const cards = Math.max(1, Math.round(spec.leavesPerTwig * (final ? 1 : 0.5) * (0.4 + 0.6 * detail)));
-      for (let c = 0; c < cards; c++) leafCard(at(Math.min(1, 0.2 + 0.8 * ((c + rng.next()) / cards))), length);
     }
   };
+  const around = (n: number, i: number, wobble = 0.35) => (i / n) * Math.PI * 2 + rng.range(-wobble, wobble);
 
-  const leafCard = (n: Node, reach: number) => {
-    const hanging = spec.leaf === 'willow';
-    const needle = spec.leaf === 'pine';
-    const size = (needle ? Math.min(spec.leafSize, reach * 0.62 + 0.25) : spec.leafSize) * rng.range(0.75, 1.2) * (detail < 1 ? 1.25 : 1);
-    const yaw = rng.range(0, Math.PI * 2);
-    const x = new THREE.Vector3(Math.cos(yaw), 0, Math.sin(yaw));
-    let y: THREE.Vector3;
-    if (hanging) y = new THREE.Vector3(rng.gauss() * 0.06, 1, rng.gauss() * 0.06).normalize();
-    else if (needle) {
-      y = n.d.clone().addScaledVector(up, rng.range(-0.35, 0.1)).normalize();
-      x.crossVectors(y, up).normalize().addScaledVector(up, rng.gauss() * 0.55).normalize();
+  if (kind === 'oak') {
+    trunk([0.15, 3.6, 0.1], 0.08, 0.62);
+    crown([0, 6.5, 0], 2.15, 3.6, 8.3);
+    const n = far ? 3 : 6;
+    for (let i = 0; i < n; i++) {
+      const a = around(n, i), d = rng.range(1.8, 2.4), y = rng.range(4.6, 5.5), at: P = [Math.cos(a) * d, y, Math.sin(a) * d];
+      branch([0.1, 2.7 + rng.next() * 0.7, 0.05], [at[0] * 0.95, y - 0.1, at[2] * 0.95], 0.17);
+      crown(at, rng.range(1.45, 1.85), 3.6, 8.3);
+    }
+    if (!far) for (let i = 0; i < 3; i++) { const a = around(3, i); crown([Math.cos(a) * 1.25, 6.3, Math.sin(a) * 1.25], rng.range(1.2, 1.5), 3.6, 8.3); }
+    dress(0, far ? 1.9 : 1.05, far ? 0.8 : 1.15);
+  } else if (kind === 'willow') {
+    trunk([0.5, 4.2, 0.2], 0.12, 0.58);
+    crown([0.4, 6, 0.2], 1.95, 1.4, 7.6, 0.78);
+    for (let i = 0; i < (far ? 2 : 4); i++) { const a = around(4, i), at: P = [0.4 + Math.cos(a) * 1.6, 5.3, 0.2 + Math.sin(a) * 1.6]; branch([0.35, 3.6, 0.15], at, 0.15); crown(at, rng.range(1.2, 1.5), 1.4, 7.6, 0.8); }
+    dress(3, far ? 1.7 : 0.9, far ? 0.7 : 0.9);
+    // Long hanging strands give a willow its outline.
+    if (dressed && !far) {
+      const n = Math.round(30 + 46 * leaves);
+      for (let i = 0; i < n; i++) {
+        const a = i * 2.39996 + rng.range(-0.1, 0.1), d = 1.1 + 1.95 * Math.sqrt((i + 0.5) / n), top = 6.3 - d * 0.42 + rng.range(-0.2, 0.3), end = rng.range(0.7, 2.1), rnd = rng.next(), L = top - end;
+        const c = Math.cos(a), q = Math.sin(a), x = 0.4 + c * d, z = 0.2 + q * d, twist = a + Math.PI / 2 + rng.range(-0.7, 0.7), w = rng.range(1.05, 1.5), tone = rng.range(-0.1, 0.1);
+        // Painted from the tip up, so the foot of the picture hangs free.
+        const foot: P = [x + c * 0.35, end, z + q * 0.35], head: P = [x, top, z];
+        s.card(foot, [Math.cos(twist) * w, 0, Math.sin(twist) * w], [x - foot[0], L, z - foot[2]], 1, head, blend(dark, light, 0.42 + d * 0.1 + tone), blend(dark, light, 0.62 + d * 0.1 + tone), { dry: blend(dry, dim(dry, 0.66), rnd), loss: spec.loss, sway: 0.5, tip: 0.1, rnd, facing: [c, 0.55, q] });
+      }
     } else {
-      y = n.d.clone().addScaledVector(new THREE.Vector3(rng.gauss(), rng.gauss() * 0.7 + 0.35, rng.gauss()), 0.62).normalize();
-      x.addScaledVector(y, -x.dot(y)).normalize();
-    }
-    const z = new THREE.Vector3().crossVectors(x, y);
-    const base = l.pos.length / 3;
-    const rnd = rng.next();
-    const origin = n.p.clone();
-    const width = hanging ? size * 0.72 : size;
-    const cols = 2;
-    const rows = hanging ? 4 : 2;
-    const crown = new THREE.Vector3(0, H * (spec.leaf === 'pine' ? 0.45 : 0.62), 0);
-    const outward = origin.clone().sub(crown).normalize();
-    for (let r = 0; r <= rows; r++) {
-      for (let c = 0; c <= cols; c++) {
-        const u = c / cols;
-        const v = r / rows;
-        const lx = (u - 0.5) * width;
-        const ly = (hanging ? v - 1 : v - 0.08) * size;
-        const lz = -Math.pow(Math.abs(u - 0.5) * 2, 2) * width * 0.16 - (hanging ? 0 : v * v * size * 0.12);
-        const q = origin.clone().addScaledVector(x, lx).addScaledVector(y, ly).addScaledVector(z, lz);
-        l.pos.push(q.x, q.y, q.z);
-        const nn = q.clone().sub(crown).normalize().lerp(outward, 0.35).addScaledVector(up, 0.32).normalize();
-        l.nor.push(nn.x, nn.y, nn.z);
-        l.uv.push(u, v);
-        l.sway.push(n.s + 0.1 + (hanging ? (1 - v) * 0.5 : v * 0.2));
-        l.center.push(origin.x, origin.y, origin.z);
-        // y holds how deep inside the crown this card sits, used as cheap occlusion.
-        l.rnd.push(rnd, THREE.MathUtils.clamp(q.distanceTo(crown) / (H * 0.42), 0, 1));
+      const n = far ? 7 : 18;
+      for (let i = 0; i < n; i++) {
+        const a = around(n, i, 0.14), d = i % 2 ? rng.range(2.2, 2.9) : rng.range(1.4, 2.1), top = rng.range(5, 5.7), end = rng.range(0.9, 2.3), rnd = rng.next();
+        const x = 0.4 + Math.cos(a) * d, z = 0.2 + Math.sin(a) * d, out = 0.5;
+        const head: P = [x - Math.cos(a) * 0.5, top, z - Math.sin(a) * 0.5];
+        const pts: P[] = [head, [x + Math.cos(a) * out * 0.5, top - (top - end) * 0.3, z + Math.sin(a) * out * 0.5], [x + Math.cos(a) * out, top - (top - end) * 0.72, z + Math.sin(a) * out], [x + Math.cos(a) * out * 0.9, end, z + Math.sin(a) * out * 0.9]];
+        const wide = far ? 0.75 : rng.range(0.36, 0.52), tone = rng.range(-0.12, 0.12);
+        s.limb(pts, [wide * 0.6, wide, wide * 0.78, 0.02], 5, (q, j) => blend(dark, light, 0.34 + q * 0.17 + tone + (j % 2) * 0.08), (q) => ({ dry: blend(dry, dim(dry, 0.7), rnd), loss: spec.loss * 0.85, sway: [0.08, 0.16, 0.3, 0.46][q], rnd, middle: head }));
       }
     }
-    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
-      const a = base + r * (cols + 1) + c;
-      l.idx.push(a, a + 1, a + cols + 1, a + 1, a + cols + 2, a + cols + 1);
+  } else if (kind === 'birch') {
+    const H = 9;
+    const rows = far ? 3 : 11;
+    const pts = Array.from({ length: rows + 1 }, (_, i): P => { const t = i / rows; return [Math.sin(t * 2.4) * 0.3, H * t - (i ? 0 : 0.25), Math.sin(t * 1.7) * 0.2]; });
+    const mark = rgb('#3d3a36');
+    s.limb(pts, pts.map((_, i) => r * (i ? 1 - 0.75 * (i / rows) : 1.4)), far ? 4 : 6, (i, j) => ((i * 5 + j * 3) % 7 === 0 && i > 0 ? mark : dim(bark, i ? 0.95 : 0.55)));
+    const n = far ? 4 : 8;
+    for (let i = 0; i < n; i++) {
+      const t = i / (n - 1), a = i * 2.4 + rng.next(), d = (1 - t) * 1 + 0.1, y = 4.2 + t * 4.7, at: P = [Math.cos(a) * d + 0.25, y, Math.sin(a) * d + 0.15];
+      if (i < n - 1) branch([0.25, y - 0.6, 0.15], at, 0.05);
+      crown(at, (far ? 1.45 : 1.18) * (1 - t * 0.42), 3.4, 9.6, 0.95);
+    }
+    dress(3, far ? 1.5 : 0.78, far ? 0.7 : 1);
+  } else if (kind === 'alder') {
+    trunk([0.1, 5.4, 0], 0.1, 0.4);
+    const n = far ? 3 : 8;
+    for (let i = 0; i < n; i++) {
+      const t = i / (n - 1), a = i * 2.4 + rng.next(), d = Math.sin((0.25 + t * 0.75) * Math.PI) * 1.05, y = 3.1 + t * 4, at: P = [Math.cos(a) * d, y, Math.sin(a) * d];
+      if (i < n - 1) branch([0.05, y - 0.7, 0], at, 0.08);
+      crown(at, (far ? 1.75 : 1.35) * (1 - Math.abs(t - 0.4) * 0.45), 2.2, 8.2, 0.95);
+    }
+    dress(3, far ? 1.8 : 0.95, far ? 0.7 : 1);
+  } else if (kind === 'pine') {
+    trunk([0, 6, 0], 0, 0.45);
+    const n = far ? 5 : 9, sides = far ? 8 : 14, slim = dressed ? 0.72 : 1;
+    for (let i = 0; i < n; i++) {
+      const t = i / (n - 1), y = 1.7 + t * 8.4, rnd = rng.next(), radius = 2.5 * (1 - t * 0.78), tall = 2.7 - t * 0.9 + (far ? 0.7 : 0);
+      s.tier(y, tall, radius * slim, sides, rng.range(0, 3), blend(dark, light, 0.1 + t * 0.35), blend(dark, light, (dressed ? 0.1 : 0.35) + t * 0.6), dim(dark, 0.6), { dry, loss: spec.loss, sway: 0.03 + t * 0.12, rnd });
+      const boughs = dressed ? Math.round((far ? 5 : 11) * (1 - t * 0.45) * (far ? 1 : 0.5 + 0.5 * leaves)) : 0;
+      for (let j = 0; j < boughs; j++) {
+        const a = (j / boughs) * 6.283 + i * 1.1 + rng.range(-0.15, 0.15), c = Math.cos(a), q = Math.sin(a), L = radius * rng.range(0.98, 1.2), w = L * (far ? 1.5 : 0.95), lift = y + tall * 0.4 + rng.range(-0.12, 0.12), roll = rng.range(-0.35, 0.35);
+        const foot: P = [c * 0.1, lift, q * 0.1], tone = 0.25 + t * 0.5 + rng.range(-0.08, 0.14);
+        s.card(foot, [-q * w, roll * w, c * w], [c * L, -L * rng.range(0.36, 0.52), q * L], 2, foot, blend(dark, light, tone - 0.15), blend(dark, light, tone + 0.25), { dry, loss: spec.loss, sway: 0.03, tip: 0.08 + t * 0.14, rnd, facing: [c * 0.7, 0.9, q * 0.7] });
+      }
+    }
+  } else if (kind === 'shrub') {
+    for (let i = 0; i < 4; i++) {
+      const a = around(4, i), d = i ? rng.range(0.28, 0.5) : 0;
+      crown([Math.cos(a) * d, i ? rng.range(0.32, 0.5) : 0.66, Math.sin(a) * d], i ? rng.range(0.4, 0.56) : 0.6, -0.1, 1.35, 0.85);
+    }
+    dress(3, 0.5, 1.1);
+    for (let i = 0; i < 3; i++) { const a = around(3, i); branch([0, 0, 0], [Math.cos(a) * 0.4, 0.75, Math.sin(a) * 0.4], 0.03); }
+  } else {
+    trunk([0.4, 5.6, 0.2], 0.16, 0.3);
+    for (let i = 0; i < 5; i++) { const a = around(5, i), y = rng.range(2.4, 4.6); branch([0.2, y, 0.1], [Math.cos(a) * rng.range(1, 1.9), y + rng.range(0.5, 1.3), Math.sin(a) * rng.range(1, 1.9)], 0.09); }
+  }
+  return s;
+}
+
+/** A tree in its first years. The player sees these up close, so every leaf is shaped. */
+export function youngModel(kind: 'willow' | 'oak' | 'alder', seed: number): Sculpt {
+  const spec = TREES[kind], rng = new Rng(seed), s = new Sculpt();
+  const bark = rgb('#9b7a58'), dark = rgb(spec.leaf[0]), light = rgb(spec.leaf[1]), dry = rgb(spec.dry);
+  const H = 2.6;
+  const stem = (t: number): P => [Math.sin(t * 2.2) * 0.09, H * t, Math.sin(t * 3.1) * 0.05];
+  s.limb(Array.from({ length: 7 }, (_, i) => stem(i / 6)), [0.05, 0.042, 0.036, 0.03, 0.022, 0.014, 0.005], 6, (i, j) => dim(bark, 0.8 + ((i + j) % 3) * 0.1));
+  const long = kind === 'willow';
+  const at = new THREE.Vector3(), dir = new THREE.Vector3(), side = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+  const leaves = (from: P, to: P, n: number) => {
+    for (let i = 0; i < n; i++) {
+      const t = (i + 0.6) / n, a = rng.range(0, 6.283);
+      at.set(from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t, from[2] + (to[2] - from[2]) * t);
+      dir.set(to[0] - from[0], (to[1] - from[1]) * 0.4, to[2] - from[2]).normalize().multiplyScalar(0.55);
+      dir.add(new THREE.Vector3(Math.cos(a), long ? -0.75 : 0.05 + rng.next() * 0.4, Math.sin(a))).normalize();
+      side.crossVectors(dir, up).normalize();
+      const rnd = rng.next();
+      s.leaf(at, dir, side, long ? rng.range(0.24, 0.36) : rng.range(0.17, 0.25), long ? 0.065 : 0.125, blend(dark, light, 0.35 + rng.next() * 0.6), { dry: blend(dry, dim(dry, 0.65), rng.next()), loss: 0.5, sway: 0.03 + at.y * 0.02, rnd });
     }
   };
-
-  const lean = spec.lean ?? 0;
-  branch(0, new THREE.Vector3(0, 0, 0), new THREE.Vector3(rng.gauss() * lean, 1, rng.gauss() * lean), H * (spec.leaf === 'pine' || spec.leaf === 'birch' ? 0.95 : 0.72), spec.radius, 0);
-
-  const wood = new THREE.BufferGeometry();
-  wood.setAttribute('position', new THREE.Float32BufferAttribute(w.pos, 3));
-  wood.setAttribute('normal', new THREE.Float32BufferAttribute(w.nor, 3));
-  wood.setAttribute('uv', new THREE.Float32BufferAttribute(w.uv, 2));
-  wood.setAttribute('aSway', new THREE.Float32BufferAttribute(w.sway, 1));
-  wood.setIndex(w.idx);
-  let leaves: THREE.BufferGeometry | null = null;
-  if (l.idx.length) {
-    leaves = new THREE.BufferGeometry();
-    leaves.setAttribute('position', new THREE.Float32BufferAttribute(l.pos, 3));
-    leaves.setAttribute('normal', new THREE.Float32BufferAttribute(l.nor, 3));
-    leaves.setAttribute('uv', new THREE.Float32BufferAttribute(l.uv, 2));
-    leaves.setAttribute('aSway', new THREE.Float32BufferAttribute(l.sway, 1));
-    leaves.setAttribute('aCenter', new THREE.Float32BufferAttribute(l.center, 3));
-    leaves.setAttribute('aRnd', new THREE.Float32BufferAttribute(l.rnd, 2));
-    leaves.setIndex(l.idx);
+  for (let i = 0; i < 12; i++) {
+    const t = 0.3 + (i / 11) * 0.64, a = i * 2.4 + rng.range(-0.3, 0.3), len = (1 - t * 0.62) * rng.range(0.75, 1);
+    const from = stem(t), mid: P = [from[0] + Math.cos(a) * len * 0.5, from[1] + len * 0.34, from[2] + Math.sin(a) * len * 0.5], to: P = [from[0] + Math.cos(a) * len * 0.92, from[1] + len * (long ? 0.3 : 0.55), from[2] + Math.sin(a) * len * 0.92];
+    s.limb([from, mid, to], [0.014, 0.009, 0.003], 4, () => dim(bark, 0.95));
+    leaves(from, mid, 5);
+    leaves(mid, to, 8);
   }
-  return { wood, leaves, spread };
-}
-
-const SWAY = /* glsl */ `
-  float gs = gust(wPos.xz);
-  float swayPhase = uTime * 1.35 + wPos.x * 0.35 + wPos.z * 0.27;
-  vec2 bendBy = uWind.xy * (gs * 0.9 + sin(swayPhase) * 0.22) * uWind.z;
-  wPos.xz += bendBy * aSway * SWAYK;
-`;
-
-export function woodMaterial(surfaces: SurfaceSet, layer: 'bark' | 'birch', color: THREE.ColorRepresentation = '#ffffff', moss = layer === 'birch' ? 0.35 : 0.85): THREE.MeshStandardMaterial {
-  return wild(new THREE.MeshStandardMaterial({ color, roughness: 1, metalness: 0 }), {
-    uniforms: surfaceUniforms(surfaces),
-    vertexHead: 'attribute float aSway; varying vec2 vBark; varying float vBase;',
-    vertex: 'vBark = uv; vBase = position.y;',
-    world: SWAY.replace('SWAYK', '1.0'),
-    fragmentHead: `${SURFACE_GLSL}\nvarying vec2 vBark; varying float vBase;
-      vec3 bumpUv(vec3 eye, vec3 N, vec2 uv, vec3 m) { vec3 q0 = dFdx(eye), q1 = dFdy(eye); vec2 st0 = dFdx(uv), st1 = dFdy(uv); vec3 q1p = cross(q1, N), q0p = cross(N, q0); vec3 T = q1p * st0.x + q0p * st1.x; vec3 B = q1p * st0.y + q0p * st1.y; float det = max(dot(T, T), dot(B, B)); float s = det == 0.0 ? 0.0 : inversesqrt(det); return normalize(T * (m.x * s) + B * (m.y * s) + N * m.z); }`,
-    color: `vec4 bark = surfColor(vBark, ${layerIndex(layer)}.0); vec4 barkN = surfNormal(vBark, ${layerIndex(layer)}.0);
-      diffuseColor.rgb *= bark.rgb * (0.55 + 0.6 * barkN.a) * mix(0.62, 1.0, smoothstep(0.0, 1.1, vBase));
-      vec3 mossC = surfColor(vWild.xz * 0.5 + vWild.y * 0.3, ${layerIndex('moss')}.0).rgb;`,
-    normal: `vec3 wnB = inverseTransformDirection(normal, viewMatrix);
-      float mossy = smoothstep(0.1, 0.75, wnB.y * 0.6 + wnB.x * -0.35 + wNoise(vWild.xz * 2.0 + vWild.y * 1.6) * 0.75 - 0.25) * smoothstep(3.4, 0.2, vBase) * ${moss.toFixed(2)};
-      diffuseColor.rgb = mix(diffuseColor.rgb, mossC * 1.25, mossy);
-      normal = bumpUv(-vViewPosition, normal, vBark, vec3(barkN.xy * 1.25, barkN.z));`,
-  });
-}
-
-export function leafMaterial(spec: TreeSpec): { material: THREE.Material; depth: THREE.Material } {
-  const map = foliageTexture(spec.leaf);
-  const uniforms = { uTintA: { value: new THREE.Color(spec.tint[0]) }, uTintB: { value: new THREE.Color(spec.tint[1]) }, uTintS: { value: new THREE.Color(spec.stress.tint) }, uLoss: { value: spec.stress.loss } };
-  const vertexHead = 'attribute float aSway; attribute vec3 aCenter; attribute vec2 aRnd; uniform float uLoss; varying vec3 vLeaf; varying float vHp;';
-  const vertex = /* glsl */ `
-    #ifdef USE_INSTANCING
-      vec2 rootXZ = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xz;
-    #else
-      vec2 rootXZ = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xz;
-    #endif
-    float hp = healthAt(rootXZ);
-    vHp = hp;
-    float keep = smoothstep(-0.05, 0.05, (1.0 - uLoss * (1.0 - hp)) - aRnd.x);
-    transformed = mix(aCenter, transformed, keep * mix(0.86, 1.0, hp));
-    vLeaf = vec3(wHash(rootXZ), aRnd);
-  `;
-  const world = `${SWAY.replace('SWAYK', '1.0')}
-    float fl = sin(uTime * 4.2 + aRnd.x * 40.0 + wPos.x) * 0.03 * (0.4 + gs) * uWind.z; wPos.xyz += vec3(fl, fl * 0.6, -fl);`;
-  const options = { uniforms, vertexHead, vertex, world };
-  const material = wild(new THREE.MeshLambertMaterial({ map, alphaTest: 0.42, side: THREE.DoubleSide }), {
-    ...options,
-    fragmentHead: 'uniform vec3 uTintA; uniform vec3 uTintB; uniform vec3 uTintS; varying vec3 vLeaf; varying float vHp;',
-    color: /* glsl */ `
-      vec3 tint = mix(uTintA, uTintB, clamp(vLeaf.y * 0.7 + vLeaf.x * 0.45 - 0.08, 0.0, 1.0));
-      tint = mix(tint, uTintS * (0.75 + 0.45 * vLeaf.y), (1.0 - vHp) * (0.45 + 0.55 * smoothstep(0.1, 0.8, vLeaf.y)));
-      vec3 leafRaw = diffuseColor.rgb;
-      diffuseColor.rgb *= tint * 1.45 * mix(0.42, 1.0, vLeaf.z);`,
-    // Both faces share one smooth crown normal, which keeps foliage soft instead of flickering.
-    normal: 'normal *= faceDirection;',
-    light: /* glsl */ `
-      vec3 toEye = normalize(cameraPosition - vWild);
-      float through = pow(max(dot(-toEye, uSunDir), 0.0), 3.0) * 0.9 + 0.12;
-      outgoingLight += diffuseColor.rgb * uSunColor * through * vLeaf.z * vec3(1.08, 1.0, 0.62) * 0.55;`,
-  });
-  return { material, depth: wildDepth({ ...options, map, alphaTest: 0.42 }) };
-}
-
-/** Puts many copies of a few grown variants into the scene. */
-export function plantTrees(
-  kind: TreeKind,
-  places: { x: number; y: number; z: number; scale: number; turn: number }[],
-  surfaces: SurfaceSet,
-  options: { variants?: number; detail?: number; castShadow?: boolean; seed?: number } = {},
-): THREE.Group {
-  const { variants = 3, detail = 1, castShadow = true, seed = 1 } = options;
-  const spec: TreeSpec = TREES[kind];
-  const group = new THREE.Group();
-  const wood = woodMaterial(surfaces, spec.bark);
-  const leaf = spec.leafSize ? leafMaterial(spec) : null;
-  const woodDepth = wildDepth({ vertexHead: 'attribute float aSway;', world: SWAY.replace('SWAYK', '1.0') });
-  const dummy = new THREE.Object3D();
-  for (let v = 0; v < variants; v++) {
-    const mine = places.filter((_, i) => i % variants === v);
-    if (!mine.length) continue;
-    const tree = growTree(spec, seed * 131 + v * 17 + kind.length, detail);
-    const add = (geometry: THREE.BufferGeometry, material: THREE.Material, depth: THREE.Material) => {
-      const mesh = new THREE.InstancedMesh(geometry, material, mine.length);
-      mine.forEach((p, i) => {
-        dummy.position.set(p.x, p.y, p.z);
-        dummy.rotation.set(0, p.turn, 0);
-        dummy.scale.setScalar(p.scale);
-        dummy.updateMatrix();
-        mesh.setMatrixAt(i, dummy.matrix);
-      });
-      mesh.castShadow = castShadow;
-      mesh.receiveShadow = true;
-      mesh.customDepthMaterial = depth as THREE.MeshDepthMaterial;
-      mesh.computeBoundingSphere();
-      group.add(mesh);
-    };
-    add(tree.wood, wood, woodDepth);
-    if (tree.leaves && leaf) add(tree.leaves, leaf.material, leaf.depth);
-  }
-  group.userData.wind = G.uWind;
-  return group;
+  leaves(stem(0.86), stem(1), 9);
+  return s;
 }

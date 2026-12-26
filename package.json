@@ -18,8 +18,6 @@
     "@fontsource/im-fell-double-pica": "^6.0.0",
     "@fontsource/im-fell-double-pica-sc": "^6.0.0",
     "@fontsource/martian-mono": "^6.0.0",
-    "n8ao": "^2.1.2",
-    "postprocessing": "^6.39.6",
     "three": "^0.187.0"
   },
   "devDependencies": {

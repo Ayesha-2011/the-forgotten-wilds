@@ -2,18 +2,20 @@ import * as THREE from 'three';
 import { smoothstep } from '../core/noise';
 import { Rng } from '../core/rng';
 import type { InvestigationDef } from '../data/types';
-import { fernGeometry, flowerGeometry, lilyGeometry, logGeometry, mushroomGeometry, plantMaterial, reedGeometry, rockGeometry, rockMaterial, scatterMesh, type FlowerKind, type Place } from '../render/cover';
+import { fernGeometry, flowerGeometry, grassMaterial, lilyGeometry, mushroomGeometry, plantMaterial, reedGeometry, tuftGeometry, type FlowerKind } from '../render/cover';
 import type { Engine, View } from '../render/engine';
-import { Grass } from '../render/grass';
-import { disposeTree, G, wildDepth } from '../render/shared';
+import { plantGrass } from '../render/grass';
+import { logModel, rockModel } from '../render/rocks';
+import { pack, Scatter } from '../render/scatter';
+import { Batch, sculptMaterial, type Place, type Sculpt } from '../render/sculpt';
+import { disposeTree, G } from '../render/shared';
 import { Sky } from '../render/sky';
-import { bakeSurfaces, type SurfaceSet } from '../render/surfaces';
-import { Terrain } from '../render/terrain';
-import { growTree, leafMaterial, plantTrees, TREES, woodMaterial } from '../render/trees';
-import { REFLECTION_LAYER, Water } from '../render/water';
+import { Terrain, WORLD } from '../render/terrain';
+import { treeModel, TREES, youngModel } from '../render/trees';
+import { Water } from '../render/water';
 import { BIOMES, type BiomeSpec, type ScatterSpec } from './biomes';
 import { Life } from './life';
-import { buildProp, youngTree, type Prop } from './props';
+import { buildProp, type Prop } from './props';
 
 export interface Collider {
   x: number;
@@ -24,7 +26,7 @@ export interface Collider {
 /** A living location: ground, plants, light, props and what you can bump into. */
 export class World implements View {
   readonly scene = new THREE.Scene();
-  readonly camera = new THREE.PerspectiveCamera(52, 1, 0.12, 900);
+  readonly camera = new THREE.PerspectiveCamera(52, 1, 0.15, 260);
   readonly spec: BiomeSpec;
   readonly colliders: Collider[] = [];
   readonly props = new Map<string, Prop>();
@@ -32,12 +34,14 @@ export class World implements View {
   terrain!: Terrain;
   sky!: Sky;
   water: Water | null = null;
-  private grass!: Grass;
   private life!: Life;
-  private surfaces!: SurfaceSet;
   private pulse = -1;
-  /** Small plants, grouped by area and hidden when far away. */
-  private patches: { mesh: THREE.Object3D; x: number; z: number; reach: number }[] = [];
+  /** Grass and small plants: only what the camera can see is drawn. */
+  private readonly cover = new Scatter();
+  /** Trees, bushes, boulders and logs, joined by area. */
+  private readonly near = new Batch(18);
+  private readonly far = new Batch(48);
+  private readonly look = sculptMaterial();
   onUpdate: ((dt: number) => void) | null = null;
 
   private constructor(readonly def: InvestigationDef, private readonly engine: Engine) {
@@ -45,7 +49,6 @@ export class World implements View {
   }
 
   get grade() { return this.spec.grade; }
-  get shafts() { return this.spec.shafts; }
 
   /** Builds in steps so the loading bar shows real progress. */
   static async build(def: InvestigationDef, engine: Engine, progress: (share: number, label: string) => void): Promise<World> {
@@ -71,16 +74,11 @@ export class World implements View {
 
   private makeGround(): void {
     const { spec, engine } = this;
-    const q = engine.quality;
-    this.surfaces = bakeSurfaces(engine.renderer, q.surface);
-    this.terrain = new Terrain(spec.terrain, this.surfaces, q.terrain);
-    this.sky = new Sky(spec.sky, q.shadow, q.name === 'low' ? 26 : 36);
-    this.scene.environment = this.sky.environment(engine.renderer);
-    this.scene.environmentIntensity = 0.42;
-    this.scene.add(this.terrain.mesh, this.sky.group);
-    this.reflect(this.terrain.mesh, this.sky.group);
+    this.terrain = new Terrain(spec.terrain, engine.quality.terrain);
+    this.sky = new Sky(spec.sky, engine.renderer, engine.quality.shadow);
+    this.scene.add(this.terrain.group, this.sky.group, this.cover.group);
     if (spec.water && spec.terrain.waterLevel !== null) {
-      this.water = new Water(this.terrain, spec.water, spec.terrain.waterLevel, q.reflection);
+      this.water = new Water(this.terrain, spec.water, spec.terrain.waterLevel);
       this.scene.add(this.water.mesh);
     }
   }
@@ -93,10 +91,6 @@ export class World implements View {
     G.uHealth.value = this.condition;
     G.uRegrow.value = this.regrowth ? 1 : 0;
     this.sky.apply();
-  }
-
-  private reflect(...objects: THREE.Object3D[]): void {
-    for (const o of objects) o.traverse((c) => c.layers.enable(REFLECTION_LAYER));
   }
 
   /** True when a spot is needed for something the player must reach. */
@@ -132,87 +126,56 @@ export class World implements View {
           terrain.occlude(x, z, 1.7 * scale, 0.75);
         }
       }
-      const trees = plantTrees(stand.kind, places, this.surfaces, {
-        variants: backdrop ? 2 : 3, detail: backdrop ? 0.3 : this.engine.quality.treeDetail, castShadow: !backdrop, seed: index + 3,
-      });
-      this.reflect(trees);
-      this.scene.add(trees);
+      const { detail, leaves } = this.engine.quality;
+      const kinds = backdrop ? 2 : 4;
+      const models = Array.from({ length: kinds }, (_, v) => treeModel(stand.kind, index * 9 + v + 3, backdrop ? 0 : detail, backdrop && leaves < 0.7 ? 0 : leaves));
+      const every = backdrop ? this.engine.quality.woods : 1;
+      places.forEach((p, i) => (i * every) % 1 < every && (backdrop ? this.far : this.near).add(models[i % kinds], p));
     });
-    terrain.refresh();
+    if (backdrop) this.scene.add(this.far.build(this.look, false));
+    else terrain.refresh();
   }
 
   private makeScatter(): void {
     const rng = new Rng(this.spec.terrain.seed * 13);
-    const rock = rockMaterial(this.surfaces, this.spec.id === 'meadow' ? 0.4 : 0.85);
-    const flowers = new Map<number, ReturnType<typeof plantMaterial>>();
+    const { detail, leaves } = this.engine.quality;
+    const [stone, moss] = this.spec.stone;
+    const shapes = (n: number, make: (v: number) => Sculpt) => Array.from({ length: n }, (_, v) => make(v));
     for (const s of this.spec.scatter) {
       const places = this.findPlaces(s, rng);
       if (!places.length) continue;
-      const split = (n: number) => Array.from({ length: n }, (_, v) => places.filter((_p, i) => i % n === v));
-      if (s.what === 'rock' || s.what === 'boulder') {
-        split(s.what === 'rock' ? 3 : 4).forEach((list, v) => {
-          const mesh = scatterMesh(rockGeometry(v * 7 + (s.what === 'rock' ? 2 : 50), s.what === 'rock' ? 3 : 5), rock, null, list, true);
-          this.reflect(mesh);
-          this.scene.add(mesh);
-        });
-        if (s.what === 'boulder') places.forEach((p) => p.scale > 0.45 && this.colliders.push({ x: p.x, z: p.z, r: p.scale * 0.92 }));
-        continue;
-      }
-      if (s.what === 'log') {
-        const bark = woodMaterial(this.surfaces, 'bark');
-        const depth = wildDepth({});
+      const { what } = s;
+      const solid = (models: Sculpt[]) => places.forEach((p, i) => this.near.add(models[i % models.length], p));
+      if (what === 'rock') solid(shapes(5, (v) => rockModel(v * 7 + 2, detail, stone, 0.2, moss)));
+      else if (what === 'boulder') {
+        solid(shapes(5, (v) => rockModel(v * 7 + 50, 1 + detail * 2, stone, 0.8, moss)));
+        places.forEach((p) => p.scale > 0.45 && this.colliders.push({ x: p.x, z: p.z, r: p.scale * 0.92 }));
+      } else if (what === 'shrub') {
+        solid(shapes(4, (v) => treeModel('shrub', v + 40, detail, leaves)));
+        places.forEach((p) => p.scale > 0.95 && this.colliders.push({ x: p.x, z: p.z, r: 0.3 * p.scale }));
+      } else if (what === 'log') {
         for (const p of places) {
           const len = 3.4 * p.scale, rad = 0.27 * p.scale;
-          const mesh = new THREE.Mesh(logGeometry(Math.round(p.x * 100) + 5, len, rad), bark);
-          mesh.customDepthMaterial = depth;
           const c = Math.cos(p.turn), sn = Math.sin(p.turn);
-          const slope = Math.atan2(this.terrain.height(p.x + c, p.z - sn) - this.terrain.height(p.x - c, p.z + sn), 2);
-          mesh.position.set(p.x, p.y + rad * 0.62, p.z);
-          mesh.rotation.set(0, p.turn, slope, 'YXZ');
-          mesh.castShadow = mesh.receiveShadow = true;
-          this.reflect(mesh);
-          this.scene.add(mesh);
+          const tilt = Math.atan2(this.terrain.height(p.x + c, p.z - sn) - this.terrain.height(p.x - c, p.z + sn), 2);
+          this.near.add(logModel(Math.round(p.x * 100) + 5, len, rad, moss), { ...p, y: p.y + rad * 0.62, scale: 1, tilt });
           for (let i = -2; i <= 2; i++) this.colliders.push({ x: p.x + c * i * len * 0.21, z: p.z - sn * i * len * 0.21, r: rad + 0.1 });
         }
-        continue;
-      }
-      if (s.what === 'shrub') {
-        const shrubs = plantTrees('shrub', places, this.surfaces, { variants: 3, detail: this.engine.quality.treeDetail, seed: 40 });
-        this.reflect(shrubs);
-        this.scene.add(shrubs);
-        places.forEach((p) => p.scale > 0.95 && this.colliders.push({ x: p.x, z: p.z, r: 0.3 * p.scale }));
-        continue;
-      }
-      const persist = s.persist ?? 0.4;
-      const bloom = s.what.startsWith('flower:');
-      const key = persist * 10 + (bloom ? 100 : s.what === 'fern' ? 200 : 300);
-      let mat = flowers.get(key);
-      if (!mat) flowers.set(key, (mat = plantMaterial({ bloom, persist, sway: bloom ? 1.5 : 1 })));
-      const make = (v: number): THREE.BufferGeometry => {
-        if (bloom) return flowerGeometry(s.what.slice(7) as FlowerKind, v + 1);
-        return { fern: () => fernGeometry(v + 1), reed: () => reedGeometry(v + 1, false), cattail: () => reedGeometry(v + 9, true), lily: () => lilyGeometry(v + 1), mushroom: () => mushroomGeometry(v + 1) }[s.what as 'fern']();
-      };
-      split(bloom ? 3 : 2).forEach((list, v) => {
-        if (!list.length) return;
-        const tall = s.what === 'reed' || s.what === 'cattail';
-        this.addPatches(make(v), mat.material, mat.depth, list, bloom || s.what === 'mushroom' ? 30 : tall ? 60 : 38, tall, tall || s.what === 'lily');
-      });
+      } else this.addPlants(what, places, s.persist ?? 0.4, rng);
     }
+    this.scene.add(this.near.build(this.look, true));
   }
 
-  private addPatches(geometry: THREE.BufferGeometry, material: THREE.Material, depth: THREE.Material, places: Place[], reach: number, shadow: boolean, mirrored: boolean): void {
-    const SIZE = 18;
-    const cells = new Map<string, Place[]>();
-    for (const p of places) {
-      const key = `${Math.floor(p.x / SIZE)},${Math.floor(p.z / SIZE)}`;
-      cells.set(key, [...(cells.get(key) ?? []), p]);
-    }
-    for (const [key, list] of cells) {
-      const mesh = scatterMesh(geometry, material, depth, list, shadow);
-      if (mirrored) this.reflect(mesh);
-      this.scene.add(mesh);
-      const [i, j] = key.split(',').map(Number);
-      this.patches.push({ mesh, x: (i + 0.5) * SIZE, z: (j + 0.5) * SIZE, reach: reach * Math.max(0.6, this.engine.quality.cover) + SIZE * 0.5 });
+  private addPlants(what: ScatterSpec['what'], places: Place[], persist: number, rng: Rng): void {
+    const bloom = what.startsWith('flower:');
+    const tall = what === 'reed' || what === 'cattail';
+    const reach = tall ? 1.7 : what === 'lily' ? 1.6 : bloom ? 1 : 1.2;
+    const material = plantMaterial({ persist, reach, sway: what === 'lily' || what === 'mushroom' ? 0 : tall ? 0.5 : 1 });
+    const kinds = 2;
+    for (let v = 0; v < kinds; v++) {
+      const shape = bloom ? flowerGeometry(what.slice(7) as FlowerKind, v + 1)
+        : { fern: () => fernGeometry(v + 1), reed: () => reedGeometry(v + 1, false), cattail: () => reedGeometry(v + 9, true), lily: () => lilyGeometry(v + 1), mushroom: () => mushroomGeometry(v + 1) }[what as 'fern']();
+      this.cover.add(shape, material, pack(places.filter((_, i) => i % kinds === v), () => rng.next()), reach, !!this.engine.quality.shadow);
     }
   }
 
@@ -242,7 +205,7 @@ export class World implements View {
   private makeProps(): void {
     for (const e of this.def.evidence) {
       const [x, z] = e.position;
-      const prop = buildProp(e, { surfaces: this.surfaces, terrain: this.terrain, detail: this.engine.quality.treeDetail });
+      const prop = buildProp(e, { terrain: this.terrain, detail: this.engine.quality.detail, leaves: this.engine.quality.leaves, look: this.look, stone: this.spec.stone[0], turf: this.spec.terrain.colors });
       prop.object.position.set(x, prop.free ? 0 : this.terrain.height(x, z), z);
       const turn = prop.free ? 0 : e.turn ?? 0;
       prop.object.rotation.y = turn;
@@ -252,25 +215,28 @@ export class World implements View {
       });
       const c = Math.cos(turn), s = Math.sin(turn);
       for (const k of prop.colliders ?? []) this.colliders.push({ x: x + k.x * c + k.z * s, z: z - k.x * s + k.z * c, r: k.r });
-      this.reflect(prop.object);
       this.scene.add(prop.object);
       this.props.set(e.id, prop);
     }
   }
 
   private makeGrass(): void {
-    const q = this.engine.quality;
-    this.grass = new Grass(this.terrain, this.spec.grass, q.grassReach, q.grass, this.spec.terrain.seed + 9,
-      this.def.evidence.map((e) => ({ x: e.position[0], z: e.position[1], r: this.props.get(e.id)?.bare ?? 0 })));
-    this.scene.add(this.grass.group);
+    const { quality } = this.engine;
+    const { grass, terrain: ground } = this.spec;
+    // Anything lying on the ground gets a trampled clearing, so blades never hide it.
+    const clearing = (p?: Prop) => p?.bare ?? (p && !p.free && p.look[1] < 0.2 ? 0.95 : 0);
+    const bare = this.def.evidence.map((e) => ({ x: e.position[0], z: e.position[1], r: clearing(this.props.get(e.id)) }));
+    const data = plantGrass(this.terrain, grass, quality.grass, ground.seed + 9, { bare });
+    this.cover.add(tuftGeometry(quality.blades), grassMaterial(this.terrain.uniforms, WORLD, { ...grass, overPaths: false }), data, 1, !!quality.shadow);
   }
 
   private makeLife(): void {
-    this.life = new Life(this.spec.life, this.terrain, this.engine.quality.cover, this.spec.terrain.seed + 21);
+    this.life = new Life(this.spec.life, this.terrain, this.engine.quality.life, this.spec.terrain.seed + 21);
     this.scene.add(this.life.group);
   }
 
   private condition = 0.19;
+  private shadedAt = 0.19;
   set health(v: number) {
     this.condition = v;
     G.uHealth.value = v;
@@ -279,7 +245,7 @@ export class World implements View {
     return this.condition;
   }
 
-  private regrowth: { group: THREE.Group; grass: Grass; young: { tree: THREE.Group; from: number; size: number }[] } | null = null;
+  private regrowth: { group: THREE.Group; cover: Scatter; young: { tree: THREE.Mesh; from: number; size: number }[] } | null = null;
 
   /** Seen from above, plant detail follows the site instead of the camera, and new growth can appear. */
   overview(on: boolean): void {
@@ -295,56 +261,51 @@ export class World implements View {
   private makeRegrowth(): void {
     const { x: ax, z: az, r } = this.def.affected;
     const { terrain, spec } = this;
+    const { quality } = this.engine;
     const rng = new Rng(spec.terrain.seed + 77);
     const group = new THREE.Group();
-    const inside = (x: number, z: number) => Math.hypot(x - ax, z - az) < r * 0.94;
-    const grass = new Grass(terrain, { ...spec.grass, count: 95000, dryCover: 0, overPaths: true, density: (x, z) => (inside(x, z) ? 1 : 0) }, 60, 1, 5);
-    group.add(grass.group);
+    const cover = new Scatter();
+    group.add(cover.group);
+    const data = plantGrass(terrain, { ...spec.grass, density: () => 1 }, Math.max(5, quality.grass), 5, { overPaths: true, within: { x: ax, z: az, r: r * 0.94 } });
+    cover.add(tuftGeometry(quality.blades), grassMaterial(terrain.uniforms, WORLD, { ...spec.grass, dryCover: 0, overPaths: true }), data, 1);
 
     const clear = (x: number, z: number, gap: number) => !this.reserved(x, z, gap) && !this.colliders.some((c) => Math.hypot(c.x - x, c.z - z) < c.r + gap * 0.5);
     for (const s of spec.scatter) {
       const bloom = s.what.startsWith('flower:');
       if (!bloom && s.what !== 'fern') continue;
       const meadow = spec.id === 'meadow';
-      const wanted = Math.round((bloom ? (meadow ? 640 : 170) : 210) * this.engine.quality.cover);
+      const wanted = Math.round((bloom ? (meadow ? 640 : 210) : 210) * Math.max(0.6, quality.cover));
       const list: Place[] = [];
       for (let i = 0; i < wanted * 8 && list.length < wanted; i++) {
         const a = rng.range(0, 6.283), d = Math.sqrt(rng.next()) * r * 0.94;
         const x = ax + Math.cos(a) * d, z = az + Math.sin(a) * d;
         // Flowers come back in drifts.
         if (terrain.underwater(x, z, 0.1) || !clear(x, z, 0.9) || (bloom && terrain.noise.n2(x * 0.16 + s.count, z * 0.16) < (meadow ? -0.12 : 0.05))) continue;
-        list.push({ x, z, y: terrain.height(x, z) - 0.03, turn: rng.range(0, 6.283), scale: rng.range(s.scale[0], s.scale[1]) * (meadow ? 1.85 : 1.15) });
+        list.push({ x, z, y: terrain.height(x, z) - 0.03, turn: rng.range(0, 6.283), scale: rng.range(s.scale[0], s.scale[1]) * (bloom ? 1.7 : 1.15) });
       }
-      const mat = plantMaterial({ bloom, persist: 0 });
-      const g = bloom ? flowerGeometry(s.what.slice(7) as FlowerKind, 5) : fernGeometry(6);
-      if (list.length) group.add(scatterMesh(g, mat.material, mat.depth, list, !bloom));
+      cover.add(bloom ? flowerGeometry(s.what.slice(7) as FlowerKind, 5) : fernGeometry(6), plantMaterial({ persist: 0 }), pack(list, () => rng.next()), 1);
     }
 
     const kind = ({ woodland: 'willow', valley: 'oak', wetland: 'alder' } as const)[spec.id as 'woodland'];
-    const young: { tree: THREE.Group; from: number; size: number }[] = [];
+    const young: { tree: THREE.Mesh; from: number; size: number }[] = [];
     if (kind) {
-      const shape = youngTree(kind);
-      const leaf = leafMaterial(shape);
-      const bark = woodMaterial(this.surfaces, 'bark', '#c9b79a');
-      const grown = [3, 4, 5].map((seed) => growTree(shape, seed, 0.7));
+      const look = sculptMaterial(true);
+      const grown = [3, 4, 5].map((seed) => youngModel(kind, seed).geometry());
       for (let i = 0; i < 400 && young.length < 15; i++) {
         const a = rng.range(0, 6.283), d = Math.sqrt(rng.next()) * r * 0.8;
         const x = ax + Math.cos(a) * d, z = az + Math.sin(a) * d;
         if (terrain.underwater(x, z, 0.2) || !clear(x, z, 2.2) || young.some((o) => Math.hypot(o.tree.position.x - x, o.tree.position.z - z) < 3.2)) continue;
-        const tree = new THREE.Group();
-        const parts = grown[young.length % 3];
-        const leaves = new THREE.Mesh(parts.leaves!, leaf.material);
-        leaves.customDepthMaterial = leaf.depth as THREE.MeshDepthMaterial;
-        tree.add(new THREE.Mesh(parts.wood, bark), leaves);
+        const tree = new THREE.Mesh(grown[young.length % 3], look.material);
+        tree.customDepthMaterial = look.depth;
         tree.position.set(x, terrain.height(x, z) - 0.05, z);
         tree.rotation.y = rng.range(0, 6.283);
-        tree.traverse((o) => (o.castShadow = o.receiveShadow = true));
+        tree.castShadow = tree.receiveShadow = true;
         group.add(tree);
-        young.push({ tree, from: rng.range(0.25, 0.6), size: rng.range(0.9, 1.45) });
+        young.push({ tree, from: rng.range(0.25, 0.6), size: rng.range(1, 1.6) });
       }
     }
     this.scene.add(group);
-    this.regrowth = { group, grass, young };
+    this.regrowth = { group, cover, young };
   }
 
   /** Sends a survey ring across the ground from a point. */
@@ -396,29 +357,27 @@ export class World implements View {
       G.uPulse.value.w = Math.max(0, 1 - t);
       if (t >= 1) this.pulse = -1;
     }
-    this.sky.follow(this.focus, this.camera.position);
-    const eye = this.regrowth ? this.focus : this.camera.position;
-    // From up there single blades are thinner than a pixel, so fewer and wider ones look the same.
-    const share = this.regrowth ? 0.36 : 1;
-    G.uEye.value.set(eye.x, eye.z, this.regrowth ? 3.1 : 1);
+    const above = !!this.regrowth;
+    const eye = above ? this.focus : this.camera.position;
+    const reach = above ? 90 : this.engine.quality.grassReach;
+    G.uEye.value.set(eye.x, eye.z, reach, above ? 1.35 : 1);
+    this.cover.update(this.camera, eye, reach);
     if (this.regrowth) {
       G.uRegrow.value = 1;
-      this.regrowth.grass.update(eye, 0.6);
+      this.regrowth.cover.update(this.camera, eye, reach);
       for (const y of this.regrowth.young) y.tree.scale.setScalar(Math.max(0.001, smoothstep(y.from, y.from + 0.42, this.condition) * y.size));
     }
-    for (const p of this.patches) p.mesh.visible = Math.hypot(p.x - eye.x, p.z - eye.z) < p.reach;
-    this.grass.update(eye, share);
     this.life.update(this.camera.position);
-  }
-
-  beforeRender(renderer: THREE.WebGLRenderer): void {
-    this.water?.renderMirror(renderer, this.scene, this.camera);
+    // Crowns fill out as the site recovers, so their shadows are drawn again now and then.
+    if (Math.abs(this.condition - this.shadedAt) > 0.06) {
+      this.shadedAt = this.condition;
+      this.engine.redrawShadows();
+    }
   }
 
   dispose(): void {
     this.water?.dispose();
     this.sky.dispose();
-    this.scene.environment = null;
     disposeTree(this.scene);
     this.scene.clear();
   }

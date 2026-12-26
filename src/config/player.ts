@@ -1,7 +1,7 @@
 /** What a player can choose. Kept apart from saving, so drawing and sound do not depend on storage. */
 
 export type Difficulty = 'relaxed' | 'standard' | 'challenge';
-export type Quality = 'auto' | 'low' | 'medium' | 'high' | 'ultra';
+export type Quality = 'auto' | 'lowest' | 'low' | 'medium' | 'high';
 
 export const DIFFICULTY: Record<Difficulty, { label: string; seconds: number | null; note: string }> = {
   relaxed: { label: 'Relaxed', seconds: null, note: 'No timer. The analyser ranks every explanation.' },

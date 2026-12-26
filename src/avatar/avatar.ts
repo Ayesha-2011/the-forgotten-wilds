@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { clamp, damp, lerp, smoothstep } from '../core/noise';
 import { wild } from '../render/shared';
 import type { AvatarConfig } from '../config/player';
@@ -39,37 +40,38 @@ export interface AvatarMotion {
   look?: THREE.Vector3 | null;
 }
 
-const materialFor = (layer: Layer, cfg: AvatarConfig): THREE.MeshStandardMaterial => {
+/** Clean, flat colours for each part of the outfit. */
+const colorsFor = (cfg: AvatarConfig): Record<Layer, THREE.Color> => {
   const outfit = new THREE.Color(OUTFIT[cfg.outfitColor]);
-  const color: Record<Layer, THREE.ColorRepresentation> = {
-    skin: SKIN[cfg.skin], coat: outfit, shirt: '#cfc3a4', trousers: outfit.clone().lerp(new THREE.Color('#5a4c3a'), 0.78), boots: '#5a4230', sole: '#211e1b', hair: HAIR[cfg.hairColor],
-    pack: outfit.clone().lerp(new THREE.Color('#6b5638'), 0.6), accent: ACCENT[cfg.accentColor], leather: '#4e3826', metal: '#b9a879', eye: '#ffffff', hat: outfit.clone().lerp(new THREE.Color('#8a7750'), 0.62),
+  const toward = (hex: string, k: number) => outfit.clone().lerp(new THREE.Color(hex), k);
+  const c = (hex: THREE.ColorRepresentation) => new THREE.Color(hex);
+  return {
+    skin: c(SKIN[cfg.skin]), coat: outfit, shirt: c('#f0e4c4'), trousers: toward('#6d5a45', 0.72), boots: c('#7a5237'), sole: c('#3a322d'), hair: c(HAIR[cfg.hairColor]),
+    pack: toward('#a07c4a', 0.65), accent: c(ACCENT[cfg.accentColor]), leather: c('#6b4527'), metal: c('#d9c68a'), eye: c('#ffffff'), hat: toward('#c4a765', 0.62),
   };
-  const weave = 'float weave = sin(vObj.x * 1500.0 + vObj.y * 900.0) * sin(vObj.y * 1500.0 - vObj.z * 900.0); float worn = wFbm(vObj.xy * 16.0 + vObj.zy * 9.0); diffuseColor.rgb *= 0.86 + 0.07 * weave + 0.24 * worn;';
-  const detail: Record<Layer, string> = {
-    skin: 'diffuseColor.rgb *= 0.95 + 0.09 * wNoise(vObj.xy * 160.0 + vObj.zz * 120.0);',
-    coat: weave, shirt: weave, trousers: weave, accent: `${weave} diffuseColor.rgb *= 0.9 + 0.2 * wNoise(vObj.xy * 90.0 + vObj.z * 70.0);`, pack: weave,
-    boots: 'diffuseColor.rgb *= 0.7 + 0.5 * wFbm(vObj.xz * 40.0 + vObj.y * 30.0);', sole: '', leather: 'diffuseColor.rgb *= 0.8 + 0.4 * wFbm(vObj.xy * 60.0 + vObj.z * 30.0);', metal: '',
-    hair: 'float ang = atan(vObj.x, vObj.z + 0.03); float st = wNoise(vec2(ang * 60.0, vObj.y * 9.0)) * 0.6 + wNoise(vec2(ang * 170.0, vObj.y * 16.0)) * 0.4; diffuseColor.rgb *= 0.62 + 0.85 * st;',
-    eye: 'vec2 ep = vec2(abs(vObj.x) - 0.0345, vObj.y - 1.6395); float er = length(ep); vec3 iris = mix(vec3(0.2, 0.105, 0.045), vec3(0.09, 0.045, 0.02), smoothstep(0.004, 0.0078, er)); iris *= 0.8 + 0.5 * wNoise(vec2(atan(ep.y, ep.x) * 9.0, er * 500.0)); diffuseColor.rgb = mix(iris, vec3(0.86, 0.84, 0.8), smoothstep(0.0076, 0.0086, er)); diffuseColor.rgb = mix(vec3(0.01), diffuseColor.rgb, smoothstep(0.0031, 0.0038, er)); diffuseColor.rgb *= mix(0.55, 1.0, smoothstep(0.011, 0.002, vObj.y - 1.6395)); diffuseColor.rgb += vec3(0.9) * smoothstep(0.0021, 0.0014, length(ep - vec2(-0.003, 0.0034)));',
-    hat: weave,
-  };
-  const rough: Record<Layer, number> = { skin: 0.55, coat: 0.88, shirt: 0.9, trousers: 0.92, boots: 0.6, sole: 0.85, hair: 0.5, pack: 0.85, accent: 0.9, leather: 0.55, metal: 0.35, eye: 0.12, hat: 0.93 };
-  const m = new THREE.MeshStandardMaterial({ color: color[layer], roughness: rough[layer], metalness: layer === 'metal' ? 0.85 : 0, vertexColors: layer === 'skin' });
-  m.envMapIntensity = 0.55;
-  return wild(m, {
-    vertexHead: 'varying vec3 vObj;', vertex: 'vObj = position;', fragmentHead: 'varying vec3 vObj;', color: detail[layer],
-    // A soft rim keeps the figure readable against dark woodland.
-    light: `vec3 eyeV = normalize(cameraPosition - vWild); vec3 nW = inverseTransformDirection(normal, viewMatrix); float rimA = pow(1.0 - max(dot(nW, eyeV), 0.0), 3.0); outgoingLight += diffuseColor.rgb * rimA * (uSunColor * 0.42 + 0.14);${layer === 'skin' ? ' outgoingLight += diffuseColor.rgb * vec3(0.16, 0.05, 0.03) * max(0.0, 0.6 - abs(dot(nW, uSunDir))) * uSunColor;' : ''}`,
-  });
 };
+
+/** One material for the whole figure. Colours are painted on the corners, and only the eyes need a pattern. */
+const figure = () => wild(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), {
+  vertexHead: 'attribute float aEye; varying vec3 vObj; varying float vEye;', vertex: 'vObj = position; vEye = aEye;', fragmentHead: 'varying vec3 vObj; varying float vEye;',
+  color: /* glsl */ `
+    if (vEye > 0.5) {
+      vec2 ep = vec2(abs(vObj.x) - 0.0345, vObj.y - 1.6395);
+      float er = length(ep);
+      vec3 ball = mix(vec3(0.16, 0.075, 0.03), vec3(0.95, 0.94, 0.9), smoothstep(0.0088, 0.0098, er));
+      ball = mix(vec3(0.012), ball, smoothstep(0.0048, 0.0056, er));
+      diffuseColor.rgb = ball + vec3(0.9) * smoothstep(0.0028, 0.002, length(ep - vec2(-0.003, 0.0038)));
+    }`,
+  // A soft rim keeps the figure readable against dark woodland.
+  light: 'float rimA = 1.0 - max(dot(normal, normalize(vViewPosition)), 0.0); outgoingLight += diffuseColor.rgb * rimA * rimA * rimA * (uSunColor * 0.4 + 0.15);',
+});
 
 /** The investigator: a skinned figure that walks, turns, kneels and looks around. */
 export class Avatar {
   readonly group = new THREE.Group();
   readonly bones = {} as Record<BoneName, THREE.Bone>;
   private readonly rest = {} as Record<BoneName, THREE.Vector3>;
-  private meshes: THREE.SkinnedMesh[] = [];
+  private mesh: THREE.SkinnedMesh | null = null;
   private latest = 0;
   private gone = false;
   readonly ready: Promise<void>;
@@ -83,7 +85,7 @@ export class Avatar {
   /** Fires when a foot lands, for sound. */
   onStep: ((side: 0 | 1, speed: number) => void) | null = null;
 
-  constructor(config: AvatarConfig, private readonly step = 0.0098) {
+  constructor(config: AvatarConfig, private readonly step = 0.017) {
     for (const name of BONES) {
       const b = new THREE.Bone();
       b.name = name;
@@ -96,6 +98,8 @@ export class Avatar {
     this.group.add(this.bones.hips);
     this.group.updateMatrixWorld(true);
     this.skeleton = new THREE.Skeleton(BONES.map((n) => this.bones[n]));
+    // A slightly large head reads better at a distance and suits the drawn look.
+    this.bones.head.scale.setScalar(1.2);
     this.ready = this.setConfig(config);
   }
 
@@ -105,31 +109,33 @@ export class Avatar {
     const parts = await buildMeshes(config, this.step);
     if (turn !== this.latest || this.gone) return;
     this.clear();
-    this.meshes = parts.map((part) => {
+    const colors = colorsFor(config);
+    const pieces = parts.map((part) => {
       const g = new THREE.BufferGeometry();
+      const n = part.position.length / 3, base = colors[part.layer], paint = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) paint.set(part.color ? [base.r * part.color[i * 3], base.g * part.color[i * 3 + 1], base.b * part.color[i * 3 + 2]] : [base.r, base.g, base.b], i * 3);
       g.setAttribute('position', new THREE.BufferAttribute(part.position, 3));
       g.setAttribute('normal', new THREE.BufferAttribute(part.normal, 3));
       g.setAttribute('skinIndex', new THREE.BufferAttribute(part.skinIndex, 4));
       g.setAttribute('skinWeight', new THREE.BufferAttribute(part.skinWeight, 4));
-      if (part.color) g.setAttribute('color', new THREE.BufferAttribute(part.color, 3));
+      g.setAttribute('color', new THREE.BufferAttribute(paint, 3));
+      g.setAttribute('aEye', new THREE.BufferAttribute(new Float32Array(n).fill(part.layer === 'eye' ? 1 : 0), 1));
       g.setIndex(new THREE.BufferAttribute(part.index, 1));
-      const mesh = new THREE.SkinnedMesh(g, materialFor(part.layer, config));
-      mesh.bind(this.skeleton, new THREE.Matrix4());
-      mesh.castShadow = mesh.receiveShadow = true;
-      mesh.frustumCulled = false;
-      mesh.layers.mask = this.group.layers.mask;
-      this.group.add(mesh);
-      return mesh;
+      return g;
     });
+    this.mesh = new THREE.SkinnedMesh(mergeGeometries(pieces), figure());
+    this.mesh.bind(this.skeleton, new THREE.Matrix4());
+    // The ground draws this shadow itself, so the shadow picture of the place never has to change.
+    this.mesh.receiveShadow = true;
+    this.mesh.frustumCulled = false;
+    this.group.add(this.mesh);
   }
 
   private clear(): void {
-    for (const m of this.meshes) {
-      m.geometry.dispose();
-      (m.material as THREE.Material).dispose();
-      m.removeFromParent();
-    }
-    this.meshes = [];
+    this.mesh?.geometry.dispose();
+    (this.mesh?.material as THREE.Material | undefined)?.dispose();
+    this.mesh?.removeFromParent();
+    this.mesh = null;
   }
 
   update(dt: number, m: AvatarMotion): void {

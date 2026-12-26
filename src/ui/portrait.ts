@@ -8,9 +8,9 @@ export const MIRA: AvatarConfig = { build: 'slim', skin: 4, hair: 'bun', hairCol
 
 /** Photographs a character once and returns the picture. */
 export async function portrait(engine: Engine, config: AvatarConfig, backdrop: string): Promise<string> {
-  const avatar = new Avatar(config, 0.0078);
+  const avatar = new Avatar(config, 0.0115);
   await avatar.ready;
-  const size = 288;
+  const size = 256;
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(backdrop);
   const key = new THREE.DirectionalLight('#ffe9cc', 2.1);
@@ -23,8 +23,8 @@ export async function portrait(engine: Engine, config: AvatarConfig, backdrop: s
   for (let i = 0; i < 30; i++) avatar.update(0.05, { speed: 0, turn: 0, crouch: 0, look: new THREE.Vector3(0.35, 1.62, 2) });
   avatar.group.rotation.y = -0.32;
   const camera = new THREE.PerspectiveCamera(24, 1, 0.1, 10);
-  camera.position.set(0.04, 1.65, 1.24);
-  camera.lookAt(0, 1.605, 0);
+  camera.position.set(0.04, 1.68, 1.42);
+  camera.lookAt(0, 1.635, 0);
   const target = new THREE.WebGLRenderTarget(size * 2, size * 2, { colorSpace: THREE.SRGBColorSpace, samples: 4 });
   const { renderer } = engine;
   const sun = G.uSunColor.value.clone();
