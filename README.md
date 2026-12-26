@@ -2,6 +2,8 @@
 
 *Every ecosystem has a story. Discover what the wilds are hiding.*
 
+**[Play it in your browser](https://ayesha-2011.github.io/the-forgotten-wilds/)**
+
 A browser game about working out why plants are failing. Walk through four living places, collect evidence, examine it in a field laboratory, decide what is really wrong, and watch a simulated two years follow from your plan.
 
 Made for [CrackleHacks 2026](https://cracklehacks.devpost.com/), on the theme of plants.
