@@ -20,6 +20,8 @@ export class DecisionBoard {
   private timedOut = false;
   private timer = 0;
   private readonly clockEl = h('div', { class: 'clock', role: 'timer' });
+  /** The same time, small, for the bar at the bottom of the lab. */
+  readonly mini = h('span', { class: 'mini-clock' }, 'Make your decision');
   private readonly submit = h('button', { class: 'btn primary', onclick: () => this.finish() }, 'Carry out this plan');
   private readonly need = h('p', { class: 'need', 'aria-live': 'polite' });
 
@@ -70,9 +72,12 @@ export class DecisionBoard {
   }
 
   private showClock(): void {
-    if (this.left === null) return void this.clockEl.replaceChildren(this.timedOut ? 'Overtime' : 'No time limit');
-    this.clockEl.replaceChildren(clock(Math.ceil(this.left)));
-    this.clockEl.classList.toggle('low', this.left < 21);
+    const low = this.left !== null && this.left < 21;
+    const text = this.left !== null ? clock(Math.ceil(this.left)) : this.timedOut ? 'Overtime' : 'No time limit';
+    this.clockEl.textContent = text;
+    this.clockEl.classList.toggle('low', low);
+    this.mini.textContent = this.left !== null ? `${text} left` : 'Make your decision';
+    this.mini.classList.toggle('low', low);
   }
 
   private render(): void {

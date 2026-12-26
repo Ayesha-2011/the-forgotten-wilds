@@ -166,8 +166,8 @@ export const willowGrove: InvestigationDef = {
     linksTo: ['root-valley'],
   },
   debrief: {
-    good: 'Good work, Investigator. Everyone at the station assumed drought. You looked at the ground. The Silent Meadow has sent in a report I would like you to see.',
-    poor: 'The grove is still struggling, but we know more than we did. Read your report, then try again or move on. The Silent Meadow has sent something in too.',
+    good: 'Good work, Investigator. Everyone at the station assumed drought. You looked at the ground.',
+    poor: 'The grove is still struggling, but we know more than we did. Read your report, then try again or move on.',
   },
   facts: [
     'Healthy woodland soil is about half empty space. Those pores hold the air and water that roots need.',

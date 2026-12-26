@@ -121,8 +121,8 @@ export const silentMeadow: InvestigationDef = {
     linksTo: ['root-valley', 'willow-grove'],
   },
   debrief: {
-    good: 'You heard what was missing. That is harder than seeing what is there. Root Valley is next, and the reports from there make no sense at all.',
-    poor: 'It is still quiet out there. Go over your report. The margin was telling you something. Root Valley has also asked for help.',
+    good: 'You heard what was missing. That is harder than seeing what is there.',
+    poor: 'It is still quiet out there. Go over your report. The margin was telling you something.',
   },
   facts: [
     'Around three quarters of leading food crops rely at least partly on animal pollinators.',

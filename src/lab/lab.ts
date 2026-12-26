@@ -70,7 +70,8 @@ export class Lab {
     const key = (e: KeyboardEvent) => {
       if (this.s.ui.blocked || e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.code === 'Escape') {
-        if (this.scene.station === 'desk') this.hooks.pause();
+        // With the clock running, Escape has to stop it rather than walk away from it.
+        if (this.scene.station === 'desk' || this.decision.running) this.hooks.pause();
         else this.go('desk');
       } else if (e.code === 'KeyN' || e.code === 'KeyI') this.hooks.openNotebook('samples');
       else if (/^Digit[1-5]$/.test(e.code)) this.go((['desk', 'microscope', 'analyser', 'computer', 'board'] as const)[Number(e.code[5]) - 1]);
@@ -170,8 +171,8 @@ export class Lab {
   private drawBar(): void {
     const slides = this.items.filter((e) => e.microscope), probes = this.items.filter((e) => e.readings?.length && e.mode === 'sample');
     const count = (list: EvidenceDef[]) => `${list.filter((e) => this.seen(e.id)).length} of ${list.length}`;
-    const notes: Partial<Record<Station, string>> = { desk: `${this.items.length} items`, microscope: count(slides), analyser: count(probes), computer: this.active.analysis ? 'Report ready' : 'Not run', board: 'Make your decision' };
-    this.bar.replaceChildren(...(['desk', 'microscope', 'analyser', 'computer', 'board'] as const).map((id, i) => h('button', { class: 'station', 'aria-current': this.scene.station === id ? 'true' : null, onclick: () => this.go(id) }, icon(ICONS[id]), h('span', null, h('b', null, NAMES[id]), h('small', null, notes[id])), kbd(String(i + 1)))));
+    const notes: Partial<Record<Station, string>> = { desk: `${this.items.length} items`, microscope: count(slides), analyser: count(probes), computer: this.active.analysis ? 'Report ready' : 'Not run', board: '' };
+    this.bar.replaceChildren(...(['desk', 'microscope', 'analyser', 'computer', 'board'] as const).map((id, i) => h('button', { class: 'station', 'aria-current': this.scene.station === id ? 'true' : null, onclick: () => this.go(id) }, icon(ICONS[id]), h('span', null, h('b', null, NAMES[id]), h('small', null, id === 'board' ? this.decision.mini : notes[id])), kbd(String(i + 1)))));
   }
 
   end(): void {

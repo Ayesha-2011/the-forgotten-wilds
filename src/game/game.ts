@@ -409,7 +409,7 @@ export class Game {
         const again = () => void this.start(def, record.difficulty);
         s.ui.show(resultsScreen(record, unlocked, { report: () => openReport(s, record), map: () => void this.toMap(unlocked?.id), again }));
         if (unlocked) setTimeout(() => s.audio.play('unlock'), 1700);
-        setTimeout(() => this.screen === 'results' && void talk(s, [record.grade === 'good' ? def.debrief.good : def.debrief.poor]), 1500);
+        setTimeout(() => this.screen === 'results' && void talk(s, [record.grade === 'good' ? def.debrief.good : def.debrief.poor, ...(unlocked ? [`${unlocked.name} has sent in a report I would like you to see.`] : [])]), 1500);
       });
       this.show(world);
       run.enter();

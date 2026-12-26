@@ -4,6 +4,9 @@
 .lab-top p { margin-top: 5px; color: #c5ccb8; }
 .lab-top .hud-tools { top: 0; text-shadow: none; }
 .lab-bar { position: absolute; left: 50%; bottom: calc(var(--edge) * 0.7); display: flex; gap: 1px; transform: translateX(-50%); max-width: calc(100vw - 2 * var(--edge)); border: 1px solid var(--panel-line); border-radius: 4px; overflow: hidden; background: var(--panel-line); pointer-events: auto; }
+.mini-clock { font-variant-numeric: tabular-nums; }
+.mini-clock.low { color: #f0a583; font-weight: 700; }
+.station[aria-current] .mini-clock.low { color: #a2371a; }
 .station { display: flex; align-items: center; gap: 11px; padding: 10px 16px; background: #15251e; line-height: 1.15; transition: background 0.16s; }
 .station:hover { background: #24382f; }
 .station > .icon { width: 23px; height: 23px; color: #cdd5c1; }
@@ -147,4 +150,17 @@
   .board, .board-cols { overflow: auto; }
   .board-cols { grid-template-columns: 1fr; }
   .board-cols fieldset { overflow: visible; }
+}
+
+/* Phones held sideways: work takes the whole height, the lab's title steps aside. */
+@media (max-height: 520px) {
+  .lab-panel { inset: 10px 10px calc(var(--bar) + 16px); }
+  .lab-panel:not(.at-microscope) { z-index: 1; }
+  .lab:has(.lab-panel:not(.at-microscope)) .lab-top > div:first-child { visibility: hidden; }
+  .board-top { padding: 8px 118px 8px 16px; }
+  .board-top p { display: none; }
+  .board-cols { grid-template-columns: 1fr 1fr 1fr; overflow: hidden; }
+  .board-cols fieldset { overflow: auto; padding: 8px 14px 14px; }
+  .board-foot { padding: 7px 16px; }
+  .lab-top { z-index: 2; pointer-events: none; }
 }

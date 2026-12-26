@@ -144,7 +144,8 @@ export class Engine {
     const frame = (f.sum / f.count) * 1000;
     f.sum = f.count = 0;
     const gpu = this.clock.take();
-    const slow = frame > 24.5;
+    // Aim for 60 frames a second, but not by making the picture soft.
+    const slow = frame > (this.scale > 0.82 ? 18.6 : 24.5);
     const step = (to: number) => {
       f.calm = 0;
       f.before = to < this.scale ? frame : 0;
@@ -159,7 +160,7 @@ export class Engine {
       }
       f.before = 0;
     }
-    if (slow && !f.capped && this.scale > 0.56 && (gpu === null || gpu > frame * 0.7)) step(this.scale - (frame > 34 ? 0.16 : 0.08));
+    if (slow && !f.capped && this.scale > 0.56 && (gpu === null || gpu > frame * 0.7)) step(this.scale - (frame > 28 ? 0.16 : 0.08));
     else if (this.scale < 1 && (gpu === null ? frame < 17.5 : gpu < 9) && ++f.calm > 5) step(this.scale + 0.06);
   }
 

@@ -66,10 +66,10 @@
 .pin.available small, .pin.active small { color: #ebc777; }
 .pin.completed small { color: #a9c98d; }
 .pin.locked { background: rgb(35 38 31 / 0.78); color: #d6d0bc; }
-.pin.future { padding: 0; background: none; border: 0; color: #40381f; text-shadow: 0 0 8px #e4d8b8, 0 0 3px #e4d8b8; pointer-events: none; }
+.pin.future { padding: 4px 12px 6px; background: #efe5cbe8; border: 1px solid #a8966a; color: #3a331c; pointer-events: none; }
 .pin.future::after { display: none; }
-.pin.future b { font-size: 20px; font-style: italic; }
-.pin.future small { color: #574d30; }
+.pin.future b { font-size: 18px; font-style: italic; }
+.pin.future small { color: #665a37; }
 .map.zoomed .pin:not(:hover) { opacity: 0.75; }
 .map-card-slot { position: absolute; right: var(--edge); top: 92px; bottom: var(--edge); width: min(430px, calc(100vw - 2 * var(--edge))); display: grid; align-items: center; }
 .mission { position: relative; max-height: 100%; overflow: auto; padding: 26px 28px; pointer-events: auto; animation: slide 0.4s var(--ease); }
